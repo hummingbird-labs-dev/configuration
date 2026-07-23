@@ -1,7 +1,7 @@
 # Hummingbird Labs Configuration
 
 Ansible configuration for the Hummingbird Labs homelab. Provision the
-infrastructure first from [`../infrastructure`](../infrastructure/README.md),
+infrastructure first from [`../infrastructure`](https://github.com/hummingbird-labs-dev/infrastructure),
 then use this directory to configure the created hosts.
 
 ## Layout
@@ -86,13 +86,13 @@ change.
 
 ## Run a service playbook
 
-| Service | Preview | Apply |
-| --- | --- | --- |
-| Caddy reverse proxy | `ansible-playbook playbooks/caddy.yml --check --diff` | `ansible-playbook playbooks/caddy.yml` |
-| Container registry | `ansible-playbook playbooks/container-registry.yml --check --diff` | `ansible-playbook playbooks/container-registry.yml` |
-| Monitoring | `ansible-playbook playbooks/monitoring.yml --check --diff` | `ansible-playbook playbooks/monitoring.yml` |
-| GitHub Actions runners | `ansible-playbook playbooks/github-runner.yml --check --diff` | `ansible-playbook playbooks/github-runner.yml` |
-| Kubernetes cluster | Review the playbook and inventory | `ansible-playbook playbooks/k8s.yml` |
+| Service                | Preview                                                            | Apply                                               |
+| ---------------------- | ------------------------------------------------------------------ | --------------------------------------------------- |
+| Caddy reverse proxy    | `ansible-playbook playbooks/caddy.yml --check --diff`              | `ansible-playbook playbooks/caddy.yml`              |
+| Container registry     | `ansible-playbook playbooks/container-registry.yml --check --diff` | `ansible-playbook playbooks/container-registry.yml` |
+| Monitoring             | `ansible-playbook playbooks/monitoring.yml --check --diff`         | `ansible-playbook playbooks/monitoring.yml`         |
+| GitHub Actions runners | `ansible-playbook playbooks/github-runner.yml --check --diff`      | `ansible-playbook playbooks/github-runner.yml`      |
+| Kubernetes cluster     | Review the playbook and inventory                                  | `ansible-playbook playbooks/k8s.yml`                |
 
 Target a single host or inventory group during incremental rollout:
 
