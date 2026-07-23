@@ -1,0 +1,24 @@
+- name: Sync SSH keys between all containers
+  hosts: all
+  gather_facts: yes
+
+  tasks:
+    - name: fetch all public ssh keys
+      shell: cat ~/.ssh/id_ed25519.pub
+      register: ssh_keys
+      tags:
+        - ssh
+
+    - name: check keys
+      debug: msg="{{ ssh_keys.stdout }}"
+      tags:
+        - ssh
+
+    - name: deploy keys on all servers
+      authorized_key:
+        user: root
+        key: "{{ ssh_keys.stdout }}"
+      delegate_to: "{{ item }}"
+      loop: "{{ groups['all'] }}"
+      tags:
+        - ssh

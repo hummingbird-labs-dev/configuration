@@ -1,0 +1,4 @@
+- name: SSH - Ignore host key checking configuration.
+  shell: |
+    touch ~/.ssh/config
+    echo "Host *\n    StrictHostKeyChecking no\n    UserKnownHostsFile /dev/null" > ~/.ssh/config

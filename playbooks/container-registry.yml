@@ -1,0 +1,165 @@
+---
+- name: Configure private Docker registry
+  hosts: container_registries
+  become: true
+  gather_facts: true
+  vars:
+    docker_apt_keyring: /etc/apt/keyrings/docker.asc
+    docker_apt_key_url: https://download.docker.com/linux/{{ ansible_distribution | lower }}/gpg
+    docker_apt_repository_url: https://download.docker.com/linux/{{ ansible_distribution | lower }}
+    docker_apt_architectures:
+      x86_64: amd64
+      aarch64: arm64
+    registry_image: registry:2
+    registry_port: 5000
+    registry_project_path: /opt/docker-registry
+    registry_data_path: /opt/docker-registry/data
+
+  pre_tasks:
+    - name: Validate supported Docker platform
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.os_family == "Debian"
+          - ansible_distribution in ["Debian", "Ubuntu"]
+          - ansible_architecture in docker_apt_architectures
+        fail_msg: >-
+          This playbook supports Debian and Ubuntu hosts on x86_64 or aarch64.
+          Install Docker through a platform-specific playbook for other hosts.
+      tags: [always, registry]
+
+  tasks:
+    - name: Common - Install basic tools
+      ansible.builtin.import_tasks: ../shared-tasks/apt-install-basic-tools.yml
+      tags: [common, registry]
+
+    - name: Common - Generate SSH key pair if not present
+      ansible.builtin.import_tasks: ../shared-tasks/ssh-generate-key.yml
+      tags: [common, registry]
+
+    - name: Common - Ignore host key checking configuration
+      ansible.builtin.import_tasks: ../shared-tasks/ssh-ignore-host-check.yml
+      tags: [common, registry]
+
+    - name: Install Docker repository prerequisites
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - python3-debian
+        state: present
+        update_cache: true
+      tags: [install, registry]
+
+    - name: Create Docker APT keyring directory
+      ansible.builtin.file:
+        path: "{{ docker_apt_keyring | dirname }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [install, registry]
+
+    - name: Download Docker repository signing key
+      ansible.builtin.get_url:
+        url: "{{ docker_apt_key_url }}"
+        dest: "{{ docker_apt_keyring }}"
+        owner: root
+        group: root
+        mode: "0644"
+      tags: [install, registry]
+
+    - name: Configure Docker package repository
+      ansible.builtin.deb822_repository:
+        name: docker
+        types: deb
+        uris: "{{ docker_apt_repository_url }}"
+        suites: "{{ ansible_distribution_release }}"
+        components: stable
+        architectures: "{{ docker_apt_architectures[ansible_architecture] }}"
+        signed_by: "{{ docker_apt_keyring }}"
+        state: present
+      register: docker_repository
+      tags: [install, registry]
+
+    - name: Refresh package cache after configuring Docker repository
+      ansible.builtin.apt:
+        update_cache: true
+      when: docker_repository.changed
+      tags: [install, registry]
+
+    - name: Remove conflicting Docker packages
+      ansible.builtin.apt:
+        name:
+          - docker.io
+          - docker-compose
+          - docker-compose-v2
+          - docker-doc
+          - podman-docker
+          - containerd
+          - runc
+        state: absent
+      tags: [install, registry]
+
+    - name: Install Docker Engine and Compose plugin
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-buildx-plugin
+          - docker-compose-plugin
+        state: present
+      tags: [install, registry]
+
+    - name: Ensure Docker service is enabled and started
+      ansible.builtin.systemd:
+        name: docker
+        enabled: true
+        state: started
+      tags: [install, registry]
+
+    - name: Create registry project directory
+      ansible.builtin.file:
+        path: "{{ registry_project_path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [config, registry]
+
+    - name: Create registry data directory
+      ansible.builtin.file:
+        path: "{{ registry_data_path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [config, registry]
+
+    - name: Deploy registry Compose configuration
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/docker-compose.registry.yml.j2"
+        dest: "{{ registry_project_path }}/docker-compose.yml"
+        owner: root
+        group: root
+        mode: "0644"
+      tags: [config, registry]
+
+    - name: Deploy Docker registry
+      community.docker.docker_compose_v2:
+        project_src: "{{ registry_project_path }}"
+        files:
+          - docker-compose.yml
+        pull: missing
+        state: present
+      tags: [deploy, registry]
+
+    - name: Verify Docker registry API is available
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ registry_port }}/v2/"
+        status_code: 200
+      register: registry_health
+      retries: 10
+      delay: 2
+      until: registry_health.status == 200
+      changed_when: false
+      tags: [deploy, registry]

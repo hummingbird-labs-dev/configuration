@@ -1,0 +1,21 @@
+# Copy this file to hosts.ini and replace the placeholders with private IPs or hostnames.
+[caddy_reverse_proxies]
+<caddy-host>
+
+[github_runners]
+<github-runner-host-1>
+<github-runner-host-2>
+
+[monitoring]
+<monitoring-host>
+
+[container_registries]
+<container-registry-host>
+
+[k8s_control_plane_nodes]
+<k8s-control-plane-host>
+
+[k8s_worker_nodes]
+<k8s-worker-host-1>
+<k8s-worker-host-2>
+<k8s-worker-host-3>

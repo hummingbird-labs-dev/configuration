@@ -1,0 +1,5 @@
+- name: SSH - Generate SSH key pair if not present
+  community.crypto.openssh_keypair:
+    path: ~/.ssh/id_ed25519
+    type: ed25519
+    state: present

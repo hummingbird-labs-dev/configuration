@@ -1,0 +1,5 @@
+.env
+.env.*
+!.env.example
+hosts.ini
+!hosts.ini.example

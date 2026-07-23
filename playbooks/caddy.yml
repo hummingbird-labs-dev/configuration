@@ -1,0 +1,172 @@
+---
+- name: Configure Caddy reverse proxy with Cloudflare DNS
+  hosts: caddy_reverse_proxies
+  become: true
+  gather_facts: true
+  vars_files:
+    - ../.env
+  vars:
+    caddy_apt_keyring: /usr/share/keyrings/caddy-stable-archive-keyring.asc
+    caddy_apt_key_url: https://dl.cloudsmith.io/public/caddy/stable/gpg.key
+    caddy_apt_repository_url: https://dl.cloudsmith.io/public/caddy/stable/deb/debian
+    caddy_cloudflare_module: github.com/caddy-dns/cloudflare
+    caddy_config_path: /etc/caddy/Caddyfile
+    caddy_environment_path: /etc/caddy/caddy.env
+    caddy_service_name: caddy
+    caddy_systemd_override_path: /etc/systemd/system/caddy.service.d/override.conf
+
+  pre_tasks:
+    - name: Validate Cloudflare API token is configured
+      ansible.builtin.assert:
+        that:
+          - cloudflare_api_token is defined
+          - cloudflare_api_token | length > 0
+          - cloudflare_api_token != "replace-with-cloudflare-api-token"
+        fail_msg: Set cloudflare_api_token in .env before running this playbook.
+      no_log: true
+      tags: [always, caddy]
+
+  tasks:
+    - name: Common - Install basic tools
+      ansible.builtin.import_tasks: ../shared-tasks/apt-install-basic-tools.yml
+      tags: [caddy, common]
+
+    - name: Common - Generate SSH key pair if not present
+      ansible.builtin.import_tasks: ../shared-tasks/ssh-generate-key.yml
+      tags: [caddy, common]
+
+    - name: Common - Ignore host key checking configuration
+      ansible.builtin.import_tasks: ../shared-tasks/ssh-ignore-host-check.yml
+      tags: [caddy, common]
+
+    - name: Install Caddy repository prerequisites
+      ansible.builtin.apt:
+        name:
+          - debian-archive-keyring
+          - debian-keyring
+          - apt-transport-https
+          - python3-debian
+        state: present
+        update_cache: true
+      tags: [caddy, install]
+
+    - name: Download Caddy repository signing key
+      ansible.builtin.get_url:
+        url: "{{ caddy_apt_key_url }}"
+        dest: "{{ caddy_apt_keyring }}"
+        mode: "0644"
+      tags: [caddy, install]
+
+    - name: Configure Caddy package repository
+      ansible.builtin.deb822_repository:
+        name: caddy-stable
+        types: deb
+        uris: "{{ caddy_apt_repository_url }}"
+        suites: any-version
+        components: main
+        signed_by: "{{ caddy_apt_keyring }}"
+        state: present
+      register: caddy_repository
+      tags: [caddy, install]
+
+    - name: Refresh package cache after configuring Caddy repository
+      ansible.builtin.apt:
+        update_cache: true
+      when: caddy_repository.changed
+      tags: [caddy, install]
+
+    - name: Install Caddy package
+      ansible.builtin.apt:
+        name: caddy
+        state: present
+      notify: Restart Caddy
+      tags: [caddy, install]
+
+    - name: List installed Caddy modules
+      ansible.builtin.command:
+        argv:
+          - caddy
+          - list-modules
+          - --skip-standard
+      register: caddy_modules
+      changed_when: false
+      tags: [caddy, install]
+
+    - name: Add Cloudflare DNS module to Caddy
+      ansible.builtin.command:
+        argv:
+          - caddy
+          - add-package
+          - "{{ caddy_cloudflare_module }}"
+      when: "'dns.providers.cloudflare' not in caddy_modules.stdout_lines"
+      notify: Restart Caddy
+      tags: [caddy, install]
+
+    - name: Write Cloudflare credentials for Caddy
+      ansible.builtin.copy:
+        dest: "{{ caddy_environment_path }}"
+        content: "CLOUDFLARE_API_TOKEN={{ cloudflare_api_token }}\n"
+        owner: root
+        group: caddy
+        mode: "0640"
+      no_log: true
+      notify: Restart Caddy
+      tags: [caddy, config]
+
+    - name: Create systemd override directory for Caddy
+      ansible.builtin.file:
+        path: "{{ caddy_systemd_override_path | dirname }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [caddy, config]
+
+    - name: Configure systemd environment for Caddy
+      ansible.builtin.copy:
+        dest: "{{ caddy_systemd_override_path }}"
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Service]
+          EnvironmentFile={{ caddy_environment_path }}
+      notify: Restart Caddy
+      tags: [caddy, config]
+
+    - name: Deploy Caddyfile
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/Caddyfile.j2"
+        dest: "{{ caddy_config_path }}"
+        owner: root
+        group: caddy
+        mode: "0644"
+      notify: Restart Caddy
+      tags: [caddy, config]
+
+    - name: Validate Caddy configuration
+      ansible.builtin.command:
+        argv:
+          - caddy
+          - validate
+          - --config
+          - "{{ caddy_config_path }}"
+          - --adapter
+          - caddyfile
+      changed_when: false
+      tags: [caddy, config]
+
+    - name: Ensure Caddy service is enabled and started
+      ansible.builtin.systemd:
+        name: "{{ caddy_service_name }}"
+        enabled: true
+        state: started
+      tags: [caddy, service]
+
+  handlers:
+    - name: Restart Caddy
+      ansible.builtin.systemd:
+        name: "{{ caddy_service_name }}"
+        daemon_reload: true
+        enabled: true
+        state: restarted

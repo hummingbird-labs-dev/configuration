@@ -1,0 +1,166 @@
+---
+- name: Configure persistent GitHub Actions runners
+  hosts: github_runners
+  become: true
+  gather_facts: true
+  vars_files:
+    - ../.env
+  vars:
+    github_api_version: "2026-03-10"
+    github_runner_organization: hummingbird-labs-dev
+    github_runner_version: "2.335.1"
+    github_runner_architecture: x64
+    github_runner_archive_sha256: 4ef2f25285f0ae4477f1fe1e346db76d2f3ebf03824e2ddd1973a2819bf6c8cf
+    github_runner_install_dir: /root/actions-runner
+    github_runner_labels: linux,x64
+    github_runner_work_directory: _work
+    github_runner_name: "{{ ansible_ssh_host | default(inventory_hostname) }}"
+    github_runner_archive_name: >-
+      actions-runner-linux-{{ github_runner_architecture }}-{{ github_runner_version }}.tar.gz
+    github_runner_archive_url: >-
+      https://github.com/actions/runner/releases/download/v{{ github_runner_version }}/{{ github_runner_archive_name }}
+
+  pre_tasks:
+    - name: Validate GitHub personal access token is configured
+      ansible.builtin.assert:
+        that:
+          - github_personal_access_token is defined
+          - github_personal_access_token | length > 0
+          - github_personal_access_token != "replace-with-github-personal-access-token"
+        fail_msg: Set github_personal_access_token in .env before running this playbook.
+      no_log: true
+      tags: [always, runner]
+
+  tasks:
+    - name: Common - Install basic tools
+      ansible.builtin.import_tasks: ../shared-tasks/apt-install-basic-tools.yml
+      tags: [common, runner]
+
+    - name: Common - Generate SSH key pair if not present
+      ansible.builtin.import_tasks: ../shared-tasks/ssh-generate-key.yml
+      tags: [common, runner]
+
+    - name: Common - Ignore host key checking configuration
+      ansible.builtin.import_tasks: ../shared-tasks/ssh-ignore-host-check.yml
+      tags: [common, runner]
+
+    - name: Install GitHub runner dependencies
+      ansible.builtin.apt:
+        name:
+          - curl
+          - perl
+          - tar
+        state: present
+        update_cache: true
+      tags: [install, runner]
+
+    - name: Create GitHub runner installation directory
+      ansible.builtin.file:
+        path: "{{ github_runner_install_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [install, runner]
+
+    - name: Download GitHub runner release
+      ansible.builtin.get_url:
+        url: "{{ github_runner_archive_url }}"
+        dest: "{{ github_runner_install_dir }}/{{ github_runner_archive_name }}"
+        checksum: "sha256:{{ github_runner_archive_sha256 }}"
+        owner: root
+        group: root
+        mode: "0644"
+      tags: [install, runner]
+
+    - name: Check whether GitHub runner is installed
+      ansible.builtin.stat:
+        path: "{{ github_runner_install_dir }}/bin/Runner.Listener"
+      register: github_runner_binary
+      tags: [install, runner]
+
+    - name: Extract GitHub runner release
+      ansible.builtin.unarchive:
+        src: "{{ github_runner_install_dir }}/{{ github_runner_archive_name }}"
+        dest: "{{ github_runner_install_dir }}"
+        remote_src: true
+        owner: root
+        group: root
+      when: not github_runner_binary.stat.exists
+      tags: [install, runner]
+
+    - name: Check whether GitHub runner is configured
+      ansible.builtin.stat:
+        path: "{{ github_runner_install_dir }}/.runner"
+      register: github_runner_configuration
+      tags: [configure, runner]
+
+    - name: Request GitHub runner registration token
+      ansible.builtin.uri:
+        url: >-
+          https://api.github.com/orgs/{{ github_runner_organization }}/actions/runners/registration-token
+        method: POST
+        headers:
+          Accept: application/vnd.github+json
+          Authorization: "Bearer {{ github_personal_access_token }}"
+          X-GitHub-Api-Version: "{{ github_api_version }}"
+        status_code: 201
+        return_content: true
+      register: github_runner_registration_token_response
+      changed_when: false
+      no_log: true
+      when: not github_runner_configuration.stat.exists
+      tags: [configure, runner]
+
+    - name: Configure GitHub runner
+      ansible.builtin.command:
+        argv:
+          - ./config.sh
+          - --unattended
+          - --url
+          - "https://github.com/{{ github_runner_organization }}"
+          - --token
+          - "{{ github_runner_registration_token_response.json.token }}"
+          - --name
+          - "{{ github_runner_name }}"
+          - --labels
+          - "{{ github_runner_labels }}"
+          - --work
+          - "{{ github_runner_work_directory }}"
+          - --replace
+        chdir: "{{ github_runner_install_dir }}"
+        creates: "{{ github_runner_install_dir }}/.runner"
+      environment:
+        RUNNER_ALLOW_RUNASROOT: "1"
+      no_log: true
+      when: not github_runner_configuration.stat.exists
+      tags: [configure, runner]
+
+    - name: Check whether GitHub runner service is installed
+      ansible.builtin.stat:
+        path: "{{ github_runner_install_dir }}/.service"
+      register: github_runner_service_marker
+      tags: [service, runner]
+
+    - name: Install GitHub runner service
+      ansible.builtin.command:
+        argv:
+          - ./svc.sh
+          - install
+        chdir: "{{ github_runner_install_dir }}"
+        creates: "{{ github_runner_install_dir }}/.service"
+      when: not github_runner_service_marker.stat.exists
+      tags: [service, runner]
+
+    - name: Read GitHub runner service name
+      ansible.builtin.slurp:
+        src: "{{ github_runner_install_dir }}/.service"
+      register: github_runner_service_marker
+      tags: [service, runner]
+
+    - name: Ensure GitHub runner service is enabled and started
+      ansible.builtin.systemd:
+        name: "{{ github_runner_service_marker.content | b64decode | trim }}"
+        enabled: true
+        state: started
+      tags: [service, runner]

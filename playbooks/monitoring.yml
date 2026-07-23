@@ -1,0 +1,100 @@
+---
+- name: Configure Prometheus and Grafana
+  hosts: monitoring
+  become: true
+  gather_facts: true
+  vars:
+    grafana_apt_keyring: /etc/apt/keyrings/grafana.asc
+    grafana_apt_key_url: https://apt.grafana.com/gpg.key
+    grafana_apt_repository_url: https://apt.grafana.com
+    grafana_service_name: grafana-server
+    prometheus_service_name: prometheus
+
+  pre_tasks:
+    - name: Validate supported monitoring platform
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.os_family == "Debian"
+          - ansible_distribution in ["Debian", "Ubuntu"]
+        fail_msg: This playbook supports Debian and Ubuntu hosts only.
+      tags: [always, monitoring]
+
+  tasks:
+    - name: Common - Install basic tools
+      ansible.builtin.import_tasks: ../shared-tasks/apt-install-basic-tools.yml
+      tags: [common, monitoring]
+
+    - name: Common - Generate SSH key pair if not present
+      ansible.builtin.import_tasks: ../shared-tasks/ssh-generate-key.yml
+      tags: [common, monitoring]
+
+    - name: Common - Ignore host key checking configuration
+      ansible.builtin.import_tasks: ../shared-tasks/ssh-ignore-host-check.yml
+      tags: [common, monitoring]
+
+    - name: Install monitoring repository prerequisites
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - python3-debian
+        state: present
+        update_cache: true
+      tags: [install, monitoring]
+
+    - name: Create Grafana APT keyring directory
+      ansible.builtin.file:
+        path: "{{ grafana_apt_keyring | dirname }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [install, monitoring]
+
+    - name: Download Grafana repository signing key
+      ansible.builtin.get_url:
+        url: "{{ grafana_apt_key_url }}"
+        dest: "{{ grafana_apt_keyring }}"
+        owner: root
+        group: root
+        mode: "0644"
+      tags: [install, monitoring]
+
+    - name: Configure Grafana package repository
+      ansible.builtin.deb822_repository:
+        name: grafana
+        types: deb
+        uris: "{{ grafana_apt_repository_url }}"
+        suites: stable
+        components: main
+        signed_by: "{{ grafana_apt_keyring }}"
+        state: present
+      register: grafana_repository
+      tags: [install, monitoring]
+
+    - name: Refresh package cache after configuring Grafana repository
+      ansible.builtin.apt:
+        update_cache: true
+      when: grafana_repository.changed
+      tags: [install, monitoring]
+
+    - name: Install Prometheus and Grafana
+      ansible.builtin.apt:
+        name:
+          - prometheus
+          - grafana
+        state: present
+      tags: [install, monitoring]
+
+    - name: Ensure Prometheus service is enabled and started
+      ansible.builtin.systemd:
+        name: "{{ prometheus_service_name }}"
+        enabled: true
+        state: started
+      tags: [service, monitoring]
+
+    - name: Ensure Grafana service is enabled and started
+      ansible.builtin.systemd:
+        name: "{{ grafana_service_name }}"
+        enabled: true
+        state: started
+      tags: [service, monitoring]

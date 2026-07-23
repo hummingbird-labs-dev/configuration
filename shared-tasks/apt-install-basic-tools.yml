@@ -1,0 +1,10 @@
+- name: APT - Install basic tools
+  apt:
+    name:
+      - curl
+      - wget
+      - unzip
+      - jq
+    state: present
+    update_cache: yes
+  become: true

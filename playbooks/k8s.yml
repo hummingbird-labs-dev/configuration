@@ -1,0 +1,367 @@
+---
+- name: Configure Kubernetes cluster
+  hosts: k8s_control_plane_nodes, k8s_worker_nodes
+  become: true
+  gather_facts: true
+  remote_user: ubuntu
+  vars:
+    kubernetes_admin_user: ubuntu
+    kubernetes_version: "1.28"
+    kubernetes_apt_keyring: /etc/apt/keyrings/kubernetes-apt-keyring.asc
+    kubernetes_apt_key_url: >-
+      https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_version }}/deb/Release.key
+    kubernetes_apt_repository_url: >-
+      https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_version }}/deb/
+    kubernetes_pod_network_cidr: 10.244.0.0/16
+    kubernetes_calico_manifest_url: https://docs.projectcalico.org/manifests/calico.yaml
+    kubernetes_control_plane_host: "{{ groups['k8s_control_plane_nodes'][0] }}"
+    kubernetes_control_plane_endpoint: >-
+      {{ hostvars[kubernetes_control_plane_host].ansible_host | default(kubernetes_control_plane_host) }}
+
+  pre_tasks:
+    - name: Validate Kubernetes cluster topology and platform
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.os_family == "Debian"
+          - ansible_distribution in ["Debian", "Ubuntu"]
+          - groups['k8s_control_plane_nodes'] | length == 1
+          - groups['k8s_worker_nodes'] | length > 0
+        fail_msg: >-
+          This playbook supports one Debian or Ubuntu control-plane node and at
+          least one worker node.
+      tags: [always, kubernetes]
+
+  tasks:
+    - name: Common - Install basic tools
+      ansible.builtin.import_tasks: ../shared-tasks/apt-install-basic-tools.yml
+      tags: [common, kubernetes]
+
+    - name: Common - Generate SSH key pair if not present
+      ansible.builtin.import_tasks: ../shared-tasks/ssh-generate-key.yml
+      become: false
+      tags: [common, kubernetes]
+
+    - name: Common - Ignore host key checking configuration
+      ansible.builtin.import_tasks: ../shared-tasks/ssh-ignore-host-check.yml
+      become: false
+      tags: [common, kubernetes]
+
+    - name: Add kubectl alias for Kubernetes administrator
+      ansible.builtin.lineinfile:
+        path: "/home/{{ kubernetes_admin_user }}/.bashrc"
+        line: alias k=kubectl
+        create: true
+        owner: "{{ kubernetes_admin_user }}"
+        group: "{{ kubernetes_admin_user }}"
+        mode: "0644"
+      become: false
+      tags: [configure, kubernetes]
+
+    - name: Disable swap for the current session
+      ansible.builtin.command:
+        argv:
+          - swapoff
+          - -a
+      changed_when: false
+      tags: [configure, kubernetes]
+
+    - name: Disable swap persistently
+      ansible.builtin.replace:
+        path: /etc/fstab
+        regexp: '^([^#\n].*\s+swap\s+.*)$'
+        replace: '# \1'
+      tags: [configure, kubernetes]
+
+    - name: Configure bridge netfilter module loading
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/k8s.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          br_netfilter
+      tags: [configure, kubernetes]
+
+    - name: Load bridge netfilter module
+      ansible.builtin.command:
+        argv:
+          - modprobe
+          - br_netfilter
+      changed_when: false
+      tags: [configure, kubernetes]
+
+    - name: Enable IPv4 forwarding
+      ansible.posix.sysctl:
+        name: net.ipv4.ip_forward
+        value: "1"
+        state: present
+        reload: true
+      tags: [configure, kubernetes]
+
+    - name: Install containerd
+      ansible.builtin.apt:
+        name: containerd
+        state: present
+        update_cache: true
+      tags: [install, kubernetes]
+
+    - name: Create containerd configuration directory
+      ansible.builtin.file:
+        path: /etc/containerd
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [configure, kubernetes]
+
+    - name: Check whether containerd configuration exists
+      ansible.builtin.stat:
+        path: /etc/containerd/config.toml
+      register: containerd_configuration
+      tags: [configure, kubernetes]
+
+    - name: Generate default containerd configuration
+      ansible.builtin.command:
+        argv:
+          - containerd
+          - config
+          - default
+      register: containerd_default_configuration
+      changed_when: false
+      when: not containerd_configuration.stat.exists
+      tags: [configure, kubernetes]
+
+    - name: Write default containerd configuration
+      ansible.builtin.copy:
+        dest: /etc/containerd/config.toml
+        content: "{{ containerd_default_configuration.stdout }}\n"
+        owner: root
+        group: root
+        mode: "0644"
+      when: not containerd_configuration.stat.exists
+      notify: Restart containerd
+      tags: [configure, kubernetes]
+
+    - name: Configure containerd to use systemd cgroups
+      ansible.builtin.replace:
+        path: /etc/containerd/config.toml
+        regexp: 'SystemdCgroup = false'
+        replace: 'SystemdCgroup = true'
+      notify: Restart containerd
+      tags: [configure, kubernetes]
+
+    - name: Configure containerd AppArmor behavior
+      ansible.builtin.replace:
+        path: /etc/containerd/config.toml
+        regexp: 'disable_apparmor = false'
+        replace: 'disable_apparmor = true'
+      notify: Restart containerd
+      tags: [configure, kubernetes]
+
+    - name: Ensure containerd service is enabled and started
+      ansible.builtin.systemd:
+        name: containerd
+        enabled: true
+        state: started
+      tags: [configure, kubernetes]
+
+    - name: Apply containerd configuration changes
+      ansible.builtin.meta: flush_handlers
+      tags: [configure, kubernetes]
+
+    - name: Install Kubernetes repository prerequisites
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - python3-debian
+        state: present
+      tags: [install, kubernetes]
+
+    - name: Create Kubernetes APT keyring directory
+      ansible.builtin.file:
+        path: "{{ kubernetes_apt_keyring | dirname }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [install, kubernetes]
+
+    - name: Download Kubernetes repository signing key
+      ansible.builtin.get_url:
+        url: "{{ kubernetes_apt_key_url }}"
+        dest: "{{ kubernetes_apt_keyring }}"
+        owner: root
+        group: root
+        mode: "0644"
+      tags: [install, kubernetes]
+
+    - name: Configure Kubernetes package repository
+      ansible.builtin.deb822_repository:
+        name: kubernetes
+        types: deb
+        uris: "{{ kubernetes_apt_repository_url }}"
+        suites: /
+        signed_by: "{{ kubernetes_apt_keyring }}"
+        state: present
+      register: kubernetes_repository
+      tags: [install, kubernetes]
+
+    - name: Refresh package cache after configuring Kubernetes repository
+      ansible.builtin.apt:
+        update_cache: true
+      when: kubernetes_repository.changed
+      tags: [install, kubernetes]
+
+    - name: Install Kubernetes packages
+      ansible.builtin.apt:
+        name:
+          - kubeadm
+          - kubelet
+          - kubectl
+        state: present
+      tags: [install, kubernetes]
+
+    - name: Hold Kubernetes package versions
+      ansible.builtin.dpkg_selections:
+        name: "{{ item }}"
+        selection: hold
+      loop:
+        - kubeadm
+        - kubelet
+        - kubectl
+      tags: [install, kubernetes]
+
+    - name: Ensure kubelet service is enabled and started
+      ansible.builtin.systemd:
+        name: kubelet
+        enabled: true
+        state: started
+      tags: [install, kubernetes]
+
+    - name: Initialize Kubernetes control plane
+      ansible.builtin.command:
+        argv:
+          - kubeadm
+          - init
+          - "--control-plane-endpoint={{ kubernetes_control_plane_endpoint }}"
+          - "--node-name={{ ansible_hostname }}"
+          - "--pod-network-cidr={{ kubernetes_pod_network_cidr }}"
+        creates: /etc/kubernetes/admin.conf
+      when: inventory_hostname == kubernetes_control_plane_host
+      tags: [cluster, kubernetes]
+
+    - name: Create Kubernetes administrator configuration directory
+      ansible.builtin.file:
+        path: "/home/{{ kubernetes_admin_user }}/.kube"
+        state: directory
+        owner: "{{ kubernetes_admin_user }}"
+        group: "{{ kubernetes_admin_user }}"
+        mode: "0755"
+      when: inventory_hostname == kubernetes_control_plane_host
+      tags: [cluster, kubernetes]
+
+    - name: Deploy Kubernetes administrator configuration
+      ansible.builtin.copy:
+        src: /etc/kubernetes/admin.conf
+        dest: "/home/{{ kubernetes_admin_user }}/.kube/config"
+        remote_src: true
+        owner: "{{ kubernetes_admin_user }}"
+        group: "{{ kubernetes_admin_user }}"
+        mode: "0600"
+      when: inventory_hostname == kubernetes_control_plane_host
+      tags: [cluster, kubernetes]
+
+    - name: Wait for Kubernetes API server
+      ansible.builtin.wait_for:
+        host: "{{ kubernetes_control_plane_endpoint }}"
+        port: 6443
+        timeout: 300
+      run_once: true
+      delegate_to: "{{ kubernetes_control_plane_host }}"
+      tags: [cluster, kubernetes]
+
+    - name: Check whether Calico is installed
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - get
+          - daemonset
+          - calico-node
+          - --namespace
+          - kube-system
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      register: calico_daemonset
+      changed_when: false
+      failed_when: false
+      when: inventory_hostname == kubernetes_control_plane_host
+      tags: [cluster, kubernetes]
+
+    - name: Install Calico network plugin
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - apply
+          - --filename
+          - "{{ kubernetes_calico_manifest_url }}"
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      when:
+        - inventory_hostname == kubernetes_control_plane_host
+        - calico_daemonset.rc != 0
+      tags: [cluster, kubernetes]
+
+    - name: Check whether Kubernetes node has joined the cluster
+      ansible.builtin.stat:
+        path: /etc/kubernetes/kubelet.conf
+      register: kubernetes_node_configuration
+      tags: [join, kubernetes]
+
+    - name: Determine whether worker needs to join the cluster
+      ansible.builtin.set_fact:
+        kubernetes_join_required: >-
+          {{ 'k8s_worker_nodes' in group_names and not kubernetes_node_configuration.stat.exists }}
+      tags: [join, kubernetes]
+
+    - name: Determine whether any worker needs to join the cluster
+      ansible.builtin.set_fact:
+        kubernetes_workers_require_join: >-
+          {{
+            hostvars | dict2items
+            | selectattr('value.kubernetes_join_required', 'defined')
+            | selectattr('value.kubernetes_join_required')
+            | list | length > 0
+          }}
+      run_once: true
+      delegate_to: "{{ kubernetes_control_plane_host }}"
+      delegate_facts: true
+      tags: [join, kubernetes]
+
+    - name: Create Kubernetes worker join command
+      ansible.builtin.command:
+        argv:
+          - kubeadm
+          - token
+          - create
+          - --print-join-command
+      register: kubernetes_join_command
+      changed_when: false
+      run_once: true
+      delegate_to: "{{ kubernetes_control_plane_host }}"
+      when: hostvars[kubernetes_control_plane_host].kubernetes_workers_require_join | bool
+      tags: [join, kubernetes]
+
+    - name: Join Kubernetes worker nodes to cluster
+      ansible.builtin.command:
+        cmd: "{{ hostvars[kubernetes_control_plane_host].kubernetes_join_command.stdout }}"
+        creates: /etc/kubernetes/kubelet.conf
+      when:
+        - kubernetes_join_required | bool
+        - hostvars[kubernetes_control_plane_host].kubernetes_workers_require_join | bool
+      tags: [join, kubernetes]
+
+  handlers:
+    - name: Restart containerd
+      ansible.builtin.systemd:
+        name: containerd
+        state: restarted

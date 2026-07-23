@@ -1,0 +1,10 @@
+services:
+  registry:
+    image: "{{ registry_image }}"
+    ports:
+      - "{{ registry_port }}:5000"
+    environment:
+      REGISTRY_STORAGE_FILESYSTEM_ROOTDIRECTORY: /var/lib/registry
+    volumes:
+      - "{{ registry_data_path }}:/var/lib/registry"
+    restart: unless-stopped
