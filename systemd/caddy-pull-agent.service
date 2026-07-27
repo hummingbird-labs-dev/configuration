@@ -1,0 +1,18 @@
+[Unit]
+Description=Caddy Pull Agent - Periodically pulls Caddyfile from GitHub
+After=network-online.target caddy.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/caddy-pull-agent.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=caddy-pull-agent
+# Run as root to be able to modify Caddyfile and reload caddy
+User=root
+ProtectSystem=no
+ProtectHome=no
+
+[Install]
+WantedBy=multi-user.target

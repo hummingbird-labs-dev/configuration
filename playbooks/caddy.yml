@@ -163,6 +163,62 @@
         state: started
       tags: [caddy, service]
 
+    - name: Create systemd override directory for Caddy Pull Agent
+      ansible.builtin.file:
+        path: /etc/systemd/system/caddy-pull-agent.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [caddy, config]
+
+    - name: Copy Caddy Pull Agent script
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../scripts/caddy-pull-agent.sh"
+        dest: /usr/local/bin/caddy-pull-agent.sh
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [caddy, install]
+
+    - name: Deploy Caddy Pull Agent systemd service
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../systemd/caddy-pull-agent.service"
+        dest: /etc/systemd/system/caddy-pull-agent.service
+        owner: root
+        group: root
+        mode: "0644"
+      register: caddy_pull_agent_service
+      tags: [caddy, install]
+
+    - name: Deploy Caddy Pull Agent systemd timer
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../systemd/caddy-pull-agent.timer"
+        dest: /etc/systemd/system/caddy-pull-agent.timer
+        owner: root
+        group: root
+        mode: "0644"
+      register: caddy_pull_agent_timer
+      tags: [caddy, install]
+
+    - name: Reload systemd daemon
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: caddy_pull_agent_service.changed or caddy_pull_agent_timer.changed
+      tags: [caddy, install]
+
+    - name: Ensure Caddy Pull Agent timer is enabled and started
+      ansible.builtin.systemd:
+        name: caddy-pull-agent.timer
+        enabled: true
+        state: started
+      tags: [caddy, service]
+
+    - name: Display Caddy Pull Agent deployment status
+      ansible.builtin.debug:
+        msg: "Caddy Pull Agent has been deployed and will check for updates every 5 minutes"
+      tags: [caddy, service]
+
   handlers:
     - name: Restart Caddy
       ansible.builtin.systemd:

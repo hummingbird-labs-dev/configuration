@@ -1,0 +1,13 @@
+[Unit]
+Description=Caddy Pull Agent Timer - Runs every 5 minutes
+Requires=caddy-pull-agent.service
+
+[Timer]
+# Run the service every 5 minutes
+OnBootSec=1min
+OnUnitActiveSec=5min
+# Randomize start time to avoid thundering herd if multiple servers run this
+RandomizedDelaySec=10s
+
+[Install]
+WantedBy=timers.target
