@@ -13,7 +13,6 @@ hosts.ini.example              # Inventory template without host addresses
 requirements.yml               # Required Ansible collections
 playbooks/
   external-edge.yml                 # External edge Caddy playbook (automatic HTTPS)
-  container-registry.yml       # Docker Registry service playbook
   internal-edge.yml            # Internal edge Caddy bootstrap (LAN wildcard TLS)
   k8s.yml                      # Kubernetes control-plane and worker setup
   monitoring.yml               # Prometheus and Grafana service playbook
@@ -27,8 +26,6 @@ shared-tasks/
   ssh-ignore-host-check.yml    # Reusable task file
 vars/
   caddy.yml                    # Variables shared by both edge playbooks
-templates/
-  docker-compose.registry.yml.j2  # Registry Compose file deployed by its playbook
 ```
 
 The files in `playbooks/` are runnable entry points. The task files in
@@ -92,7 +89,6 @@ change.
 | Service                | Preview                                                            | Apply                                               |
 | ---------------------- | ------------------------------------------------------------------ | --------------------------------------------------- |
 | External edge (Caddy)  | `ansible-playbook playbooks/external-edge.yml --check --diff`           | `ansible-playbook playbooks/external-edge.yml`           |
-| Container registry     | `ansible-playbook playbooks/container-registry.yml --check --diff` | `ansible-playbook playbooks/container-registry.yml` |
 | Monitoring             | `ansible-playbook playbooks/monitoring.yml --check --diff`         | `ansible-playbook playbooks/monitoring.yml`         |
 | Internal edge (Caddy)  | `ansible-playbook playbooks/internal-edge.yml --check --diff`      | `ansible-playbook playbooks/internal-edge.yml`      |
 | Kubernetes cluster     | Review the playbook and inventory                                  | `ansible-playbook playbooks/k8s.yml`                |
@@ -135,37 +131,6 @@ Run a focused phase when needed:
 ```sh
 ansible-playbook playbooks/monitoring.yml --tags install
 ansible-playbook playbooks/monitoring.yml --tags service
-```
-
-The container registry listens without authentication on private-LAN port
-`5000`. This playbook does not configure a host or network firewall; do not
-expose that port to the public internet. Because the registry uses HTTP, merge
-the following setting into each trusted Docker client's
-`/etc/docker/daemon.json`, then restart Docker:
-
-```json
-{
-  "insecure-registries": ["<registry-host>:5000"]
-}
-```
-
-After applying the registry playbook, a configured client on the trusted LAN
-can use it as follows:
-
-```sh
-sudo systemctl restart docker
-docker pull alpine:latest
-docker tag alpine:latest <registry-host>:5000/alpine:latest
-docker push <registry-host>:5000/alpine:latest
-```
-
-The registry playbook supports focused installation, configuration, and
-deployment runs:
-
-```sh
-ansible-playbook playbooks/container-registry.yml --tags install
-ansible-playbook playbooks/container-registry.yml --tags config
-ansible-playbook playbooks/container-registry.yml --tags deploy
 ```
 
 `playbooks/k8s.yml` configures a single control-plane node and workers with
