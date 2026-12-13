@@ -1,0 +1,7 @@
+{
+  email {{ caddy_acme_email }}
+}
+
+{{ caddy_ha_domain }} {
+  reverse_proxy {{ caddy_ha_upstream }}
+}

@@ -12,7 +12,8 @@ ansible.cfg                    # Ansible defaults and inventory location
 hosts.ini.example              # Inventory template without host addresses
 requirements.yml               # Required Ansible collections
 playbooks/
-  caddy.yml                    # Caddy reverse proxy service playbook
+  caddy.yml                    # Caddy reverse proxy service playbook (Cloudflare DNS-01)
+  caddy-v2.yml                 # Standard Caddy reverse proxy playbook (automatic HTTPS)
   container-registry.yml       # Docker Registry service playbook
   github-runner.yml            # GitHub Actions runner service playbook
   k8s.yml                      # Kubernetes control-plane and worker setup
@@ -23,7 +24,8 @@ shared-tasks/
   ssh-generate-key.yml         # Reusable task file
   ssh-ignore-host-check.yml    # Reusable task file
 templates/
-  Caddyfile.j2                 # Caddyfile deployed by the Caddy playbook
+  Caddyfile.j2                 # Caddyfile deployed by playbooks/caddy.yml
+  caddyfile-v2.j2              # Caddyfile deployed by playbooks/caddy-v2.yml
   docker-compose.registry.yml.j2  # Registry Compose file deployed by its playbook
 ```
 
@@ -88,7 +90,8 @@ change.
 
 | Service                | Preview                                                            | Apply                                               |
 | ---------------------- | ------------------------------------------------------------------ | --------------------------------------------------- |
-| Caddy reverse proxy    | `ansible-playbook playbooks/caddy.yml --check --diff`              | `ansible-playbook playbooks/caddy.yml`              |
+| Caddy (standard HTTPS) | `ansible-playbook playbooks/caddy-v2.yml --check --diff`           | `ansible-playbook playbooks/caddy-v2.yml`           |
+| Caddy (Cloudflare DNS) | `ansible-playbook playbooks/caddy.yml --check --diff`              | `ansible-playbook playbooks/caddy.yml`              |
 | Container registry     | `ansible-playbook playbooks/container-registry.yml --check --diff` | `ansible-playbook playbooks/container-registry.yml` |
 | Monitoring             | `ansible-playbook playbooks/monitoring.yml --check --diff`         | `ansible-playbook playbooks/monitoring.yml`         |
 | GitHub Actions runners | `ansible-playbook playbooks/github-runner.yml --check --diff`      | `ansible-playbook playbooks/github-runner.yml`      |

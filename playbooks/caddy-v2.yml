@@ -1,0 +1,143 @@
+---
+- name: Configure standard Caddy reverse proxy for Home Assistant
+  hosts: caddy_reverse_proxies
+  become: true
+  gather_facts: true
+  vars:
+    caddy_acme_email: "{{ caddy_email | default('support@hummingbirdlabs.dev') }}"
+    caddy_ha_domain: ha.hummingbirdlabs.dev
+    caddy_ha_upstream: "{{ homeassistant_upstream | default('http://homeassistant:8123') }}"
+    caddy_apt_keyring: /usr/share/keyrings/caddy-stable-archive-keyring.asc
+    caddy_apt_key_url: https://dl.cloudsmith.io/public/caddy/stable/gpg.key
+    caddy_apt_repository_url: https://dl.cloudsmith.io/public/caddy/stable/deb/debian
+    caddy_config_path: /etc/caddy/Caddyfile
+    caddy_service_name: caddy
+
+  tasks:
+    - name: Common - Install basic tools
+      ansible.builtin.import_tasks: ../shared-tasks/apt-install-basic-tools.yml
+      tags: [caddy, common]
+
+    - name: Common - Generate SSH key pair if not present
+      ansible.builtin.import_tasks: ../shared-tasks/ssh-generate-key.yml
+      tags: [caddy, common]
+
+    - name: Common - Ignore host key checking configuration
+      ansible.builtin.import_tasks: ../shared-tasks/ssh-ignore-host-check.yml
+      tags: [caddy, common]
+
+    - name: Install Caddy repository prerequisites
+      ansible.builtin.apt:
+        name:
+          - debian-archive-keyring
+          - debian-keyring
+          - apt-transport-https
+          - python3-debian
+        state: present
+        update_cache: true
+      tags: [caddy, install]
+
+    - name: Download Caddy repository signing key
+      ansible.builtin.get_url:
+        url: "{{ caddy_apt_key_url }}"
+        dest: "{{ caddy_apt_keyring }}"
+        mode: "0644"
+      tags: [caddy, install]
+
+    - name: Configure Caddy package repository
+      ansible.builtin.deb822_repository:
+        name: caddy-stable
+        types: deb
+        uris: "{{ caddy_apt_repository_url }}"
+        suites: any-version
+        components: main
+        signed_by: "{{ caddy_apt_keyring }}"
+        state: present
+      register: caddy_repository
+      tags: [caddy, install]
+
+    - name: Refresh package cache after configuring Caddy repository
+      ansible.builtin.apt:
+        update_cache: true
+      when: caddy_repository.changed
+      tags: [caddy, install]
+
+    - name: Install Caddy package
+      ansible.builtin.apt:
+        name: caddy
+        state: present
+      notify: Restart Caddy
+      tags: [caddy, install]
+
+    - name: Deploy Caddyfile
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/caddyfile-v2.j2"
+        dest: "{{ caddy_config_path }}"
+        owner: root
+        group: caddy
+        mode: "0644"
+      notify: Restart Caddy
+      tags: [caddy, config]
+
+    - name: Validate Caddy configuration
+      ansible.builtin.command:
+        argv:
+          - caddy
+          - validate
+          - --config
+          - "{{ caddy_config_path }}"
+          - --adapter
+          - caddyfile
+      changed_when: false
+      tags: [caddy, config]
+
+    - name: Ensure Caddy service is enabled and started
+      ansible.builtin.systemd:
+        name: "{{ caddy_service_name }}"
+        enabled: true
+        state: started
+      tags: [caddy, service]
+
+    - name: Check for legacy Caddy Pull Agent systemd units
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /etc/systemd/system/caddy-pull-agent.timer
+        - /etc/systemd/system/caddy-pull-agent.service
+      register: caddy_pull_agent_units
+      tags: [caddy, cleanup]
+
+    - name: Stop and disable legacy Caddy Pull Agent units when present
+      ansible.builtin.systemd:
+        name: "{{ item.item | basename }}"
+        enabled: false
+        state: stopped
+      loop: "{{ caddy_pull_agent_units.results }}"
+      when: item.stat.exists
+      tags: [caddy, cleanup]
+
+    - name: Remove legacy Caddy Pull Agent files and unit directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/caddy-pull-agent.timer
+        - /etc/systemd/system/caddy-pull-agent.service
+        - /etc/systemd/system/caddy-pull-agent.service.d
+        - /usr/local/bin/caddy-pull-agent.sh
+      register: caddy_pull_agent_removed
+      tags: [caddy, cleanup]
+
+    - name: Reload systemd daemon after removing legacy Caddy Pull Agent units
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: caddy_pull_agent_removed.changed
+      tags: [caddy, cleanup]
+
+  handlers:
+    - name: Restart Caddy
+      ansible.builtin.systemd:
+        name: "{{ caddy_service_name }}"
+        daemon_reload: true
+        enabled: true
+        state: restarted
