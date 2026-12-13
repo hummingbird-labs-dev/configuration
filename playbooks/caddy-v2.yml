@@ -25,15 +25,13 @@
           - caddy_ha_upstream is defined
           - caddy_ha_upstream | length > 0
           - caddy_ha_upstream != "replace-with-ha-upstream"
-          - caddy_k8s_domains is defined
-          - caddy_k8s_domains is sequence
-          - caddy_k8s_domains is not string
-          - caddy_k8s_domains | length > 0
-          - "'replace-with-k8s-domain' not in caddy_k8s_domains"
+          - caddy_k8s_domain is defined
+          - caddy_k8s_domain is match("^\\*\\.")
+          - caddy_k8s_domain != "replace-with-k8s-wildcard-domain"
           - caddy_k8s_upstream is defined
           - caddy_k8s_upstream | length > 0
           - caddy_k8s_upstream != "replace-with-k8s-upstream"
-        fail_msg: Set caddy_acme_email, caddy_ha_domain, caddy_ha_upstream, caddy_k8s_domains (list), and caddy_k8s_upstream in .env before running this playbook.
+        fail_msg: Set caddy_acme_email, caddy_ha_domain, caddy_ha_upstream, caddy_k8s_domain (wildcard like *.example.com), and caddy_k8s_upstream in .env before running this playbook.
       tags: [always, caddy]
 
   tasks:
