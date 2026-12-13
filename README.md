@@ -46,8 +46,10 @@ cp hosts.ini.example hosts.ini
 chmod 600 .env
 ```
 
-Edit `.env` to provide the Cloudflare API token and GitHub personal access
-token. The runner playbook requires a classic personal access token with
+Edit `.env` to provide the Cloudflare API token (only needed by
+`playbooks/caddy.yml`), the GitHub personal access
+token, and the Caddy values used by `playbooks/caddy-v2.yml`
+(`caddy_acme_email`, `caddy_ha_domain`, `caddy_ha_upstream`). The runner playbook requires a classic personal access token with
 `admin:org`; private-repository runners also need `repo` access. `.env` is
 YAML despite its name and is ignored by Git. Use an encrypted Ansible Vault
 file instead of plaintext `.env` when collaborating or automating applies.
@@ -104,7 +106,34 @@ ansible-playbook playbooks/caddy.yml --limit caddy_reverse_proxies
 ansible-playbook playbooks/monitoring.yml --limit 10.10.1.103
 ```
 
-The Caddy playbook supports focused runs:
+The standard Caddy playbook (`playbooks/caddy-v2.yml`) needs no Cloudflare
+token or custom Caddy build. Set these values in the local, Git-ignored
+`.env` (placeholders live in `.env.example`); the playbook asserts they are set
+and not placeholders before making changes:
+
+```yaml
+caddy_acme_email: "you@example.com"        # ACME account email
+caddy_ha_domain: "ha.example.com"          # public hostname Caddy serves
+caddy_ha_upstream: "http://<ha-host>:8123" # Home Assistant upstream
+```
+
+Then preview and apply (limit to the edge host if desired):
+
+```sh
+ansible-playbook playbooks/caddy-v2.yml --check --diff
+ansible-playbook playbooks/caddy-v2.yml
+ansible-playbook playbooks/caddy-v2.yml --tags install   # or: config, service, cleanup
+```
+
+It installs Caddy from its official package repository, renders
+`templates/caddyfile-v2.j2` (one site block reverse-proxying `caddy_ha_domain`
+to `caddy_ha_upstream`), validates it, and enables the service. Caddy obtains
+certificates automatically via HTTP-01/TLS-ALPN-01, so ports `80` and `443`
+must be reachable from the internet and `caddy_ha_domain` must resolve to the
+edge host. It also idempotently removes any legacy `caddy-pull-agent` units
+and script.
+
+The Cloudflare DNS-01 Caddy playbook (`playbooks/caddy.yml`) supports focused runs:
 
 ```sh
 ansible-playbook playbooks/caddy.yml --tags install
