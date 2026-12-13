@@ -3,15 +3,30 @@
   hosts: caddy_reverse_proxies
   become: true
   gather_facts: true
+  vars_files:
+    - ../.env
   vars:
-    caddy_acme_email: "{{ caddy_email | default('support@hummingbirdlabs.dev') }}"
-    caddy_ha_domain: ha.hummingbirdlabs.dev
-    caddy_ha_upstream: "{{ homeassistant_upstream | default('http://homeassistant:8123') }}"
     caddy_apt_keyring: /usr/share/keyrings/caddy-stable-archive-keyring.asc
     caddy_apt_key_url: https://dl.cloudsmith.io/public/caddy/stable/gpg.key
     caddy_apt_repository_url: https://dl.cloudsmith.io/public/caddy/stable/deb/debian
     caddy_config_path: /etc/caddy/Caddyfile
     caddy_service_name: caddy
+
+  pre_tasks:
+    - name: Validate Caddy variables are configured in .env
+      ansible.builtin.assert:
+        that:
+          - caddy_acme_email is defined
+          - caddy_acme_email | length > 0
+          - caddy_acme_email != "replace-with-acme-email"
+          - caddy_ha_domain is defined
+          - caddy_ha_domain | length > 0
+          - caddy_ha_domain != "replace-with-ha-domain"
+          - caddy_ha_upstream is defined
+          - caddy_ha_upstream | length > 0
+          - caddy_ha_upstream != "replace-with-ha-upstream"
+        fail_msg: Set caddy_acme_email, caddy_ha_domain, and caddy_ha_upstream in .env before running this playbook.
+      tags: [always, caddy]
 
   tasks:
     - name: Common - Install basic tools
