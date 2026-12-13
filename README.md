@@ -104,7 +104,7 @@ The external edge playbook (`playbooks/caddy-v2.yml`) bootstraps the
 `external-edge` LXC (`[caddy_reverse_proxies]` in `hosts.ini`). It installs Caddy
 from its official repository, stores runtime values in `/etc/caddy/caddy.env`,
 and creates a restricted `edge-deploy` user (it may only reload Caddy) used by
-GitHub Actions. **The Caddyfile lives in the [`edge`](../edge) repo** and is
+GitHub Actions. **The Caddyfile lives in the [`edge`](../edge) repo (`external/Caddyfile`)** and is
 deployed by its pipeline; this playbook only seeds a placeholder and never
 overwrites it. Set these in the local, Git-ignored `.env` (placeholders in
 `.env.example`); the playbook asserts they are set:
@@ -124,7 +124,7 @@ ansible-playbook playbooks/caddy-v2.yml
 ansible-playbook playbooks/caddy-v2.yml --tags config   # or: install, service, cleanup
 ```
 
-To publish or unpublish a hostname, edit the `Caddyfile` in the `edge` repo and
+To publish or unpublish a hostname, edit `external/Caddyfile` in the `edge` repo and
 merge to `main` (see its README); no playbook run is needed. Ports `80` and
 `443` must be reachable from the internet for automatic certificates. The
 playbook also idempotently removes any legacy `caddy-pull-agent` units.
