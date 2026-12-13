@@ -1,0 +1,33 @@
+---
+- name: Install node_exporter on hosts scraped by the in-cluster Prometheus
+  hosts: caddy_reverse_proxies:internal_edge
+  become: true
+  gather_facts: true
+  vars:
+    node_exporter_package: prometheus-node-exporter
+    node_exporter_service_name: prometheus-node-exporter
+
+  pre_tasks:
+    - name: Validate supported platform
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.os_family == "Debian"
+          - ansible_distribution in ["Debian", "Ubuntu"]
+        fail_msg: This playbook supports Debian and Ubuntu hosts only.
+      tags: [always, node-exporter]
+
+  tasks:
+    - name: Install node_exporter from the distribution repository
+      ansible.builtin.apt:
+        name: "{{ node_exporter_package }}"
+        state: present
+        update_cache: true
+      tags: [install, node-exporter]
+
+    - name: Ensure node_exporter is enabled and started
+      ansible.builtin.systemd:
+        name: "{{ node_exporter_service_name }}"
+        enabled: true
+        state: started
+      ignore_errors: "{{ ansible_check_mode }}"
+      tags: [service, node-exporter]

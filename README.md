@@ -15,7 +15,7 @@ playbooks/
   external-edge.yml                 # External edge Caddy playbook (automatic HTTPS)
   internal-edge.yml            # Internal edge Caddy bootstrap (LAN wildcard TLS)
   k8s.yml                      # Kubernetes control-plane and worker setup
-  monitoring.yml               # Prometheus and Grafana service playbook
+  node-exporter.yml            # node_exporter on edge LXCs (scraped by in-cluster Prometheus)
   sync-keys.yml                # Distribute managed-host SSH public keys
 shared-tasks/
   apt-install-basic-tools.yml  # Reusable task file
@@ -89,7 +89,7 @@ change.
 | Service                | Preview                                                            | Apply                                               |
 | ---------------------- | ------------------------------------------------------------------ | --------------------------------------------------- |
 | External edge (Caddy)  | `ansible-playbook playbooks/external-edge.yml --check --diff`           | `ansible-playbook playbooks/external-edge.yml`           |
-| Monitoring             | `ansible-playbook playbooks/monitoring.yml --check --diff`         | `ansible-playbook playbooks/monitoring.yml`         |
+| Node exporter (edge)   | `ansible-playbook playbooks/node-exporter.yml --check --diff`      | `ansible-playbook playbooks/node-exporter.yml`      |
 | Internal edge (Caddy)  | `ansible-playbook playbooks/internal-edge.yml --check --diff`      | `ansible-playbook playbooks/internal-edge.yml`      |
 | Kubernetes cluster     | Review the playbook and inventory                                  | `ansible-playbook playbooks/k8s.yml`                |
 
@@ -97,7 +97,7 @@ Target a single host or inventory group during incremental rollout:
 
 ```sh
 ansible-playbook playbooks/external-edge.yml --limit caddy_reverse_proxies
-ansible-playbook playbooks/monitoring.yml --limit 10.10.1.103
+ansible-playbook playbooks/node-exporter.yml --limit internal_edge
 ```
 
 The external edge playbook (`playbooks/external-edge.yml`) bootstraps the
@@ -124,14 +124,16 @@ user, a placeholder `caddy.env` and an empty Caddyfile. The Caddyfile is
 `/edge/internal`; the same pipeline deploys both. Point LAN DNS (for example UniFi local DNS) for
 the internal hostnames at the `internal-edge` host.
 
-The monitoring playbook installs Prometheus from the distribution repository
-and Grafana from its signed official repository, then enables both services.
-Run a focused phase when needed:
-
-```sh
-ansible-playbook playbooks/monitoring.yml --tags install
-ansible-playbook playbooks/monitoring.yml --tags service
-```
+Prometheus and Grafana run in the Kubernetes cluster (see the
+[`platform`](https://github.com/hummingbird-labs-dev/platform) repo). The
+node-exporter playbook (`playbooks/node-exporter.yml`) installs the
+distribution `prometheus-node-exporter` package on the edge LXCs
+(`[caddy_reverse_proxies]` and `[internal_edge]`) and enables it on port `9100`.
+The in-cluster Prometheus scrapes those hosts; the target list
+(`NODE_EXPORTER_TARGETS`, comma-separated `host:9100`) lives in Infisical
+`/lan/hostnames`, not in git. Cluster nodes are covered by the chart's
+node-exporter DaemonSet. Install node-exporter on the Proxmox host manually
+(`apt install prometheus-node-exporter`) and add it to `NODE_EXPORTER_TARGETS`.
 
 `playbooks/k8s.yml` configures a single control-plane node and workers with
 Kubernetes v1.28, installs Calico, and joins only workers that have not yet

@@ -5,9 +5,6 @@
 [internal_edge]
 <internal-edge-host>
 
-[monitoring]
-<monitoring-host>
-
 [k8s_control_plane_nodes]
 <k8s-control-plane-host>
 
