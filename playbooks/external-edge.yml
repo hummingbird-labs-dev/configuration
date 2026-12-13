@@ -1,0 +1,30 @@
+---
+- name: Bootstrap external edge Caddy (the Caddyfile is deployed from the edge repo)
+  hosts: caddy_reverse_proxies
+  become: true
+  gather_facts: true
+  vars_files:
+    - ../.env
+    - ../vars/caddy.yml
+
+  tasks:
+    - name: Common - Install basic tools
+      ansible.builtin.import_tasks: ../shared-tasks/apt-install-basic-tools.yml
+      tags: [caddy, common]
+
+    - name: Common - Generate SSH key pair if not present
+      ansible.builtin.import_tasks: ../shared-tasks/ssh-generate-key.yml
+      tags: [caddy, common]
+
+    - name: Common - Ignore host key checking configuration
+      ansible.builtin.import_tasks: ../shared-tasks/ssh-ignore-host-check.yml
+      tags: [caddy, common]
+
+    - name: Caddy - Install from the official repository
+      ansible.builtin.import_tasks: ../shared-tasks/caddy-install.yml
+
+    - name: Caddy - Set up the deploy user and seed config files
+      ansible.builtin.import_tasks: ../shared-tasks/caddy-deploy-setup.yml
+
+  handlers:
+    - ansible.builtin.import_tasks: ../shared-tasks/caddy-handlers.yml

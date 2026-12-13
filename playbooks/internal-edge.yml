@@ -1,77 +1,22 @@
 ---
-- name: Configure internal edge Caddy (config is deployed from the edge repo)
+- name: Bootstrap internal edge Caddy (the Caddyfile is deployed from the edge repo)
   hosts: internal_edge
   become: true
   gather_facts: true
   vars_files:
     - ../.env
+    - ../vars/caddy.yml
   vars:
-    caddy_apt_keyring: /usr/share/keyrings/caddy-stable-archive-keyring.asc
-    caddy_apt_key_url: https://dl.cloudsmith.io/public/caddy/stable/gpg.key
-    caddy_apt_repository_url: https://dl.cloudsmith.io/public/caddy/stable/deb/debian
     caddy_cloudflare_module: github.com/caddy-dns/cloudflare
-    caddy_config_path: /etc/caddy/Caddyfile
-    caddy_environment_path: /etc/caddy/caddy.env
-    caddy_systemd_override_path: /etc/systemd/system/caddy.service.d/override.conf
-    caddy_service_name: caddy
-    caddy_deploy_user: edge-deploy
-
-  pre_tasks:
-    - name: Validate the deploy public key is configured in .env
-      ansible.builtin.assert:
-        that:
-          - caddy_deploy_public_key is defined
-          - caddy_deploy_public_key is match("^ssh-")
-        fail_msg: Set caddy_deploy_public_key in .env before running this playbook.
-      tags: [always, caddy]
+    caddy_deploy_key_exclusive: true
 
   tasks:
     - name: Common - Install basic tools
       ansible.builtin.import_tasks: ../shared-tasks/apt-install-basic-tools.yml
       tags: [caddy, common]
 
-    - name: Install Caddy repository prerequisites
-      ansible.builtin.apt:
-        name:
-          - debian-archive-keyring
-          - debian-keyring
-          - apt-transport-https
-          - python3-debian
-        state: present
-        update_cache: true
-      tags: [caddy, install]
-
-    - name: Download Caddy repository signing key
-      ansible.builtin.get_url:
-        url: "{{ caddy_apt_key_url }}"
-        dest: "{{ caddy_apt_keyring }}"
-        mode: "0644"
-      tags: [caddy, install]
-
-    - name: Configure Caddy package repository
-      ansible.builtin.deb822_repository:
-        name: caddy-stable
-        types: deb
-        uris: "{{ caddy_apt_repository_url }}"
-        suites: any-version
-        components: main
-        signed_by: "{{ caddy_apt_keyring }}"
-        state: present
-      register: caddy_repository
-      tags: [caddy, install]
-
-    - name: Refresh package cache after configuring Caddy repository
-      ansible.builtin.apt:
-        update_cache: true
-      when: caddy_repository.changed
-      tags: [caddy, install]
-
-    - name: Install Caddy package
-      ansible.builtin.apt:
-        name: caddy
-        state: present
-      notify: Restart Caddy
-      tags: [caddy, install]
+    - name: Caddy - Install from the official repository
+      ansible.builtin.import_tasks: ../shared-tasks/caddy-install.yml
 
     - name: List installed Caddy modules
       ansible.builtin.command:
@@ -87,103 +32,8 @@
       notify: Restart Caddy
       tags: [caddy, install]
 
-    - name: Create the edge deploy user
-      ansible.builtin.user:
-        name: "{{ caddy_deploy_user }}"
-        shell: /bin/bash
-        groups: caddy
-        append: true
-        create_home: true
-      tags: [caddy, deploy]
-
-    - name: Authorize the GitHub Actions deploy key
-      ansible.posix.authorized_key:
-        user: "{{ caddy_deploy_user }}"
-        key: "{{ caddy_deploy_public_key }}"
-        exclusive: true
-      tags: [caddy, deploy]
-
-    - name: Allow the deploy user to reload and restart Caddy only
-      ansible.builtin.copy:
-        dest: /etc/sudoers.d/edge-deploy
-        content: |
-          {{ caddy_deploy_user }} ALL=(root) NOPASSWD: /usr/bin/systemctl reload {{ caddy_service_name }}, /usr/bin/systemctl restart {{ caddy_service_name }}
-        owner: root
-        group: root
-        mode: "0440"
-        validate: /usr/sbin/visudo -cf %s
-      tags: [caddy, deploy]
-
-    - name: Seed an empty Caddy environment file (the edge repo pipeline writes it from Infisical)
-      ansible.builtin.copy:
-        dest: "{{ caddy_environment_path }}"
-        content: |
-          # Managed by the edge repository deploy pipeline (values come from Infisical).
-        force: false
-        owner: "{{ caddy_deploy_user }}"
-        group: caddy
-        mode: "0640"
-      tags: [caddy, config]
-
-    - name: Let the deploy user replace the Caddy environment file
-      ansible.builtin.file:
-        path: "{{ caddy_environment_path }}"
-        owner: "{{ caddy_deploy_user }}"
-        group: caddy
-        mode: "0640"
-      tags: [caddy, config]
-
-    - name: Create systemd override directory for Caddy
-      ansible.builtin.file:
-        path: "{{ caddy_systemd_override_path | dirname }}"
-        state: directory
-        owner: root
-        group: root
-        mode: "0755"
-      tags: [caddy, config]
-
-    - name: Configure systemd environment for Caddy
-      ansible.builtin.copy:
-        dest: "{{ caddy_systemd_override_path }}"
-        owner: root
-        group: root
-        mode: "0644"
-        content: |
-          [Service]
-          EnvironmentFile={{ caddy_environment_path }}
-      notify: Restart Caddy
-      tags: [caddy, config]
-
-    - name: Seed an empty Caddyfile (the edge repo pipeline owns its contents)
-      ansible.builtin.copy:
-        dest: "{{ caddy_config_path }}"
-        content: |
-          # Managed by the edge repository deploy pipeline.
-        force: false
-        owner: "{{ caddy_deploy_user }}"
-        group: caddy
-        mode: "0644"
-      tags: [caddy, config]
-
-    - name: Let the deploy user replace the Caddyfile
-      ansible.builtin.file:
-        path: "{{ caddy_config_path }}"
-        owner: "{{ caddy_deploy_user }}"
-        group: caddy
-        mode: "0644"
-      tags: [caddy, config]
-
-    - name: Ensure Caddy service is enabled and started
-      ansible.builtin.systemd:
-        name: "{{ caddy_service_name }}"
-        enabled: true
-        state: started
-      tags: [caddy, service]
+    - name: Caddy - Set up the deploy user and seed config files
+      ansible.builtin.import_tasks: ../shared-tasks/caddy-deploy-setup.yml
 
   handlers:
-    - name: Restart Caddy
-      ansible.builtin.systemd:
-        name: "{{ caddy_service_name }}"
-        daemon_reload: true
-        enabled: true
-        state: restarted
+    - ansible.builtin.import_tasks: ../shared-tasks/caddy-handlers.yml

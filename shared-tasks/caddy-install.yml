@@ -1,0 +1,51 @@
+---
+- name: Validate the deploy public key is configured in .env
+  ansible.builtin.assert:
+    that:
+      - caddy_deploy_public_key is defined
+      - caddy_deploy_public_key is match("^ssh-")
+    fail_msg: Set caddy_deploy_public_key in .env before running this playbook.
+  tags: [always, caddy]
+
+- name: Install Caddy repository prerequisites
+  ansible.builtin.apt:
+    name:
+      - debian-archive-keyring
+      - debian-keyring
+      - apt-transport-https
+      - python3-debian
+    state: present
+    update_cache: true
+  tags: [caddy, install]
+
+- name: Download Caddy repository signing key
+  ansible.builtin.get_url:
+    url: "{{ caddy_apt_key_url }}"
+    dest: "{{ caddy_apt_keyring }}"
+    mode: "0644"
+  tags: [caddy, install]
+
+- name: Configure Caddy package repository
+  ansible.builtin.deb822_repository:
+    name: caddy-stable
+    types: deb
+    uris: "{{ caddy_apt_repository_url }}"
+    suites: any-version
+    components: main
+    signed_by: "{{ caddy_apt_keyring }}"
+    state: present
+  register: caddy_repository
+  tags: [caddy, install]
+
+- name: Refresh package cache after configuring Caddy repository
+  ansible.builtin.apt:
+    update_cache: true
+  when: caddy_repository.changed
+  tags: [caddy, install]
+
+- name: Install Caddy package
+  ansible.builtin.apt:
+    name: caddy
+    state: present
+  notify: Restart Caddy
+  tags: [caddy, install]

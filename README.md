@@ -12,16 +12,21 @@ ansible.cfg                    # Ansible defaults and inventory location
 hosts.ini.example              # Inventory template without host addresses
 requirements.yml               # Required Ansible collections
 playbooks/
-  caddy-v2.yml                 # External edge Caddy playbook (automatic HTTPS)
+  external-edge.yml                 # External edge Caddy playbook (automatic HTTPS)
   container-registry.yml       # Docker Registry service playbook
-  internal-edge.yml            # Internal edge Caddy playbook (LAN wildcard TLS)
+  internal-edge.yml            # Internal edge Caddy bootstrap (LAN wildcard TLS)
   k8s.yml                      # Kubernetes control-plane and worker setup
   monitoring.yml               # Prometheus and Grafana service playbook
   sync-keys.yml                # Distribute managed-host SSH public keys
 shared-tasks/
   apt-install-basic-tools.yml  # Reusable task file
+  caddy-install.yml            # Caddy repository and package (both edge playbooks)
+  caddy-deploy-setup.yml       # Deploy user and seeded Caddy files (both edge playbooks)
+  caddy-handlers.yml           # Restart Caddy handler (both edge playbooks)
   ssh-generate-key.yml         # Reusable task file
   ssh-ignore-host-check.yml    # Reusable task file
+vars/
+  caddy.yml                    # Variables shared by both edge playbooks
 templates/
   docker-compose.registry.yml.j2  # Registry Compose file deployed by its playbook
 ```
@@ -44,7 +49,7 @@ chmod 600 .env
 ```
 
 Edit `.env` to set `caddy_deploy_public_key` (used by both edge playbooks; Caddy
-runtime values come from Infisical via the `edge` pipeline, see below). `.env` is
+runtime values come from Infisical via the [`edge`](../edge) pipeline). `.env` is
 YAML despite its name and is ignored by Git. Use an encrypted Ansible Vault
 file instead of plaintext `.env` when collaborating or automating applies.
 
@@ -74,8 +79,8 @@ terraform -chdir=environments/homelab apply
 
 # From configuration/
 ansible all -m ping
-ansible-playbook playbooks/caddy-v2.yml --check --diff
-ansible-playbook playbooks/caddy-v2.yml
+ansible-playbook playbooks/external-edge.yml --check --diff
+ansible-playbook playbooks/external-edge.yml
 ```
 
 Always review the `--check --diff` result before an apply. Some tasks use
@@ -86,7 +91,7 @@ change.
 
 | Service                | Preview                                                            | Apply                                               |
 | ---------------------- | ------------------------------------------------------------------ | --------------------------------------------------- |
-| External edge (Caddy)  | `ansible-playbook playbooks/caddy-v2.yml --check --diff`           | `ansible-playbook playbooks/caddy-v2.yml`           |
+| External edge (Caddy)  | `ansible-playbook playbooks/external-edge.yml --check --diff`           | `ansible-playbook playbooks/external-edge.yml`           |
 | Container registry     | `ansible-playbook playbooks/container-registry.yml --check --diff` | `ansible-playbook playbooks/container-registry.yml` |
 | Monitoring             | `ansible-playbook playbooks/monitoring.yml --check --diff`         | `ansible-playbook playbooks/monitoring.yml`         |
 | Internal edge (Caddy)  | `ansible-playbook playbooks/internal-edge.yml --check --diff`      | `ansible-playbook playbooks/internal-edge.yml`      |
@@ -95,36 +100,24 @@ change.
 Target a single host or inventory group during incremental rollout:
 
 ```sh
-ansible-playbook playbooks/caddy-v2.yml --limit caddy_reverse_proxies
+ansible-playbook playbooks/external-edge.yml --limit caddy_reverse_proxies
 ansible-playbook playbooks/monitoring.yml --limit 10.10.1.103
 ```
 
-The external edge playbook (`playbooks/caddy-v2.yml`) bootstraps the
+The external edge playbook (`playbooks/external-edge.yml`) bootstraps the
 `external-edge` LXC (`[caddy_reverse_proxies]` in `hosts.ini`). It installs Caddy
 from its official repository, seeds a placeholder `/etc/caddy/caddy.env`,
 and creates a restricted `edge-deploy` user (it may only replace the Caddyfile and
 `caddy.env`, and reload/restart Caddy) used by GitHub Actions. **The Caddyfile and
 `caddy.env` are owned by the [`edge`](../edge) repo pipeline**: it writes `caddy.env`
 from Infisical (`/edge/external`) at deploy time, and this playbook only seeds
-placeholders and never overwrites them. Only `caddy_deploy_public_key` is needed in
-the local, Git-ignored `.env` (placeholder in `.env.example`):
+placeholders and never overwrites them.
 
-```yaml
-caddy_deploy_public_key: "ssh-ed25519 AAAA..."  # public half of the deploy key
-```
-
-Preview and apply:
-
-```sh
-ansible-playbook playbooks/caddy-v2.yml --check --diff
-ansible-playbook playbooks/caddy-v2.yml
-ansible-playbook playbooks/caddy-v2.yml --tags config   # or: install, service, cleanup
-```
+Focus a phase with `--tags install`, `deploy`, `config` or `service`.
 
 To publish or unpublish a hostname, edit `external/Caddyfile` in the `edge` repo and
 merge to `main` (see its README); no playbook run is needed. Ports `80` and
-`443` must be reachable from the internet for automatic certificates. The
-playbook also idempotently removes any legacy `caddy-pull-agent` units.
+`443` must be reachable from the internet for automatic certificates.
 
 The internal edge playbook (`playbooks/internal-edge.yml`) builds Caddy with the
 Cloudflare DNS module on the `internal-edge` LXC (`[internal_edge]` in
@@ -132,8 +125,7 @@ Cloudflare DNS module on the `internal-edge` LXC (`[internal_edge]` in
 user, a placeholder `caddy.env` and an empty Caddyfile. The Caddyfile is
 `internal/Caddyfile` in the `edge` repo and `caddy.env` (`CLOUDFLARE_API_TOKEN`,
 `CADDY_ACME_EMAIL`, `INTERNAL_HOSTS`, `INTERNAL_UPSTREAM`) comes from Infisical
-`/edge/internal`; the same pipeline deploys both. Only `caddy_deploy_public_key` is
-needed in the Git-ignored `.env` (placeholders in `.env.example`). Point LAN DNS (for example UniFi local DNS) for
+`/edge/internal`; the same pipeline deploys both. Point LAN DNS (for example UniFi local DNS) for
 the internal hostnames at the `internal-edge` host.
 
 The monitoring playbook installs Prometheus from the distribution repository

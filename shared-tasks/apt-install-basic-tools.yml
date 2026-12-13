@@ -1,10 +1,10 @@
 - name: APT - Install basic tools
-  apt:
+  ansible.builtin.apt:
     name:
       - curl
       - wget
       - unzip
       - jq
     state: present
-    update_cache: yes
+    update_cache: true
   become: true
