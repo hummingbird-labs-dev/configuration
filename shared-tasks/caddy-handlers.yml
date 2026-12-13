@@ -1,0 +1,7 @@
+---
+- name: Restart Caddy
+  ansible.builtin.systemd:
+    name: "{{ caddy_service_name }}"
+    daemon_reload: true
+    enabled: true
+    state: restarted
