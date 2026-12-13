@@ -12,8 +12,7 @@ ansible.cfg                    # Ansible defaults and inventory location
 hosts.ini.example              # Inventory template without host addresses
 requirements.yml               # Required Ansible collections
 playbooks/
-  caddy.yml                    # Caddy reverse proxy service playbook (Cloudflare DNS-01)
-  caddy-v2.yml                 # Standard Caddy reverse proxy playbook (automatic HTTPS)
+  caddy-v2.yml                 # External edge Caddy playbook (automatic HTTPS)
   container-registry.yml       # Docker Registry service playbook
   github-runner.yml            # GitHub Actions runner service playbook
   k8s.yml                      # Kubernetes control-plane and worker setup
@@ -24,7 +23,6 @@ shared-tasks/
   ssh-generate-key.yml         # Reusable task file
   ssh-ignore-host-check.yml    # Reusable task file
 templates/
-  Caddyfile.j2                 # Caddyfile deployed by playbooks/caddy.yml
   caddyfile-v2.j2              # Caddyfile deployed by playbooks/caddy-v2.yml
   docker-compose.registry.yml.j2  # Registry Compose file deployed by its playbook
 ```
@@ -46,10 +44,9 @@ cp hosts.ini.example hosts.ini
 chmod 600 .env
 ```
 
-Edit `.env` to provide the Cloudflare API token (only needed by
-`playbooks/caddy.yml`), the GitHub personal access
-token, and the Caddy values used by `playbooks/caddy-v2.yml`
-(`caddy_acme_email`, `caddy_ha_domain`, `caddy_ha_upstream`). The runner playbook requires a classic personal access token with
+Edit `.env` to provide the GitHub personal access token and the Caddy values
+used by `playbooks/caddy-v2.yml` (`caddy_acme_email`, `caddy_ha_domain`,
+`caddy_ha_upstream`, `caddy_k8s_domains`, `caddy_k8s_upstream`). The runner playbook requires a classic personal access token with
 `admin:org`; private-repository runners also need `repo` access. `.env` is
 YAML despite its name and is ignored by Git. Use an encrypted Ansible Vault
 file instead of plaintext `.env` when collaborating or automating applies.
@@ -80,8 +77,8 @@ terraform -chdir=environments/homelab apply
 
 # From configuration/
 ansible all -m ping
-ansible-playbook playbooks/caddy.yml --check --diff
-ansible-playbook playbooks/caddy.yml
+ansible-playbook playbooks/caddy-v2.yml --check --diff
+ansible-playbook playbooks/caddy-v2.yml
 ```
 
 Always review the `--check --diff` result before an apply. Some tasks use
@@ -92,8 +89,7 @@ change.
 
 | Service                | Preview                                                            | Apply                                               |
 | ---------------------- | ------------------------------------------------------------------ | --------------------------------------------------- |
-| Caddy (standard HTTPS) | `ansible-playbook playbooks/caddy-v2.yml --check --diff`           | `ansible-playbook playbooks/caddy-v2.yml`           |
-| Caddy (Cloudflare DNS) | `ansible-playbook playbooks/caddy.yml --check --diff`              | `ansible-playbook playbooks/caddy.yml`              |
+| External edge (Caddy)  | `ansible-playbook playbooks/caddy-v2.yml --check --diff`           | `ansible-playbook playbooks/caddy-v2.yml`           |
 | Container registry     | `ansible-playbook playbooks/container-registry.yml --check --diff` | `ansible-playbook playbooks/container-registry.yml` |
 | Monitoring             | `ansible-playbook playbooks/monitoring.yml --check --diff`         | `ansible-playbook playbooks/monitoring.yml`         |
 | GitHub Actions runners | `ansible-playbook playbooks/github-runner.yml --check --diff`      | `ansible-playbook playbooks/github-runner.yml`      |
@@ -102,32 +98,28 @@ change.
 Target a single host or inventory group during incremental rollout:
 
 ```sh
-ansible-playbook playbooks/caddy.yml --limit caddy_reverse_proxies
+ansible-playbook playbooks/caddy-v2.yml --limit caddy_reverse_proxies
 ansible-playbook playbooks/monitoring.yml --limit 10.10.1.103
 ```
 
-The standard Caddy playbook (`playbooks/caddy-v2.yml`) needs no Cloudflare
-token or custom Caddy build. Set these values in the local, Git-ignored
-`.env` (placeholders live in `.env.example`); the playbook asserts they are set
-and not placeholders before making changes:
+The external edge playbook (`playbooks/caddy-v2.yml`) deploys a plain Caddy
+(no Cloudflare token or custom build) to the `external-edge` LXC
+(`[caddy_reverse_proxies]` in `hosts.ini`). It serves exactly two reverse
+proxies: Home Assistant and the Kubernetes ingress. No hostnames or upstreams
+live in Git; set them in the local, Git-ignored `.env` (placeholders live in
+`.env.example`). The playbook asserts they are set and not placeholders before
+making changes:
 
 ```yaml
-caddy_acme_email: "you@example.com"        # ACME account email
-caddy_ha_domain: "ha.example.com"          # public hostname Caddy serves
-caddy_ha_upstream: "http://<ha-host>:8123" # Home Assistant upstream
+caddy_acme_email: "you@example.com"          # ACME account email
+caddy_ha_domain: "ha.example.com"            # Home Assistant hostname
+caddy_ha_upstream: "http://<ha-host>:8123"   # Home Assistant upstream
+caddy_k8s_domains: ["apps.example.com"]      # hostnames routed to k8s (list)
+caddy_k8s_upstream: "http://<ingress-ip>:80" # ingress-nginx LoadBalancer
 ```
 
-Optionally set these in `.env` to change the Kubernetes ingress proxy (defaults
-shown). `caddy_k8s_domains` is a list, so add more hostnames to route them all
-to the cluster; each needs a DNS record pointing at the edge host. Caddy
-preserves the `Host` header so ingress-nginx routes by hostname:
-
-```yaml
-caddy_k8s_domains: ["apps.hummingbirdlabs.dev"]
-caddy_k8s_upstream: "http://10.10.1.120:80"   # ingress-nginx LoadBalancer
-```
-
-Then preview and apply (limit to the edge host if desired):
+Caddy preserves the `Host` header, so ingress-nginx routes by hostname. Each
+hostname needs a DNS record pointing at the edge host. Preview and apply:
 
 ```sh
 ansible-playbook playbooks/caddy-v2.yml --check --diff
@@ -136,26 +128,10 @@ ansible-playbook playbooks/caddy-v2.yml --tags install   # or: config, service, 
 ```
 
 It installs Caddy from its official package repository, renders
-`templates/caddyfile-v2.j2` (a site block reverse-proxying `caddy_ha_domain`
-to `caddy_ha_upstream`, plus one for `caddy_k8s_domains` to `caddy_k8s_upstream`), validates it, and enables the service. Caddy obtains
-certificates automatically via HTTP-01/TLS-ALPN-01, so ports `80` and `443`
-must be reachable from the internet and `caddy_ha_domain` must resolve to the
-edge host. It also idempotently removes any legacy `caddy-pull-agent` units
-and script.
-
-The Cloudflare DNS-01 Caddy playbook (`playbooks/caddy.yml`) supports focused runs:
-
-```sh
-ansible-playbook playbooks/caddy.yml --tags install
-ansible-playbook playbooks/caddy.yml --tags config
-```
-
-It installs Caddy from its official package repository, adds the Cloudflare
-DNS module when absent, stores the token in `/etc/caddy/caddy.env` with
-restrictive permissions, renders `templates/Caddyfile.j2` for the standalone
-Home Assistant reverse proxy (`ha.hummingbirdlabs.dev`), and validates it
-before restarting Caddy. It also idempotently removes any legacy
-`caddy-pull-agent` units and script if present.
+`templates/caddyfile-v2.j2`, validates it, and enables the service. Caddy
+obtains certificates automatically via HTTP-01/TLS-ALPN-01, so ports `80` and
+`443` must be reachable from the internet. It also idempotently removes any
+legacy `caddy-pull-agent` units and script.
 
 The GitHub runner playbook preserves persistent, root-owned runners in
 `/root/actions-runner`. It only requests GitHub's one-hour registration token

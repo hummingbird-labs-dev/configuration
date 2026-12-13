@@ -6,6 +6,6 @@
   reverse_proxy {{ caddy_ha_upstream }}
 }
 
-{{ caddy_k8s_domains | default(['apps.hummingbirdlabs.dev']) | join(', ') }} {
-  reverse_proxy {{ caddy_k8s_upstream | default('http://10.10.1.120:80') }}
+{{ caddy_k8s_domains | join(', ') }} {
+  reverse_proxy {{ caddy_k8s_upstream }}
 }
