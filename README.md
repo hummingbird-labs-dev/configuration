@@ -137,7 +137,7 @@ node-exporter DaemonSet. Install node-exporter on the Proxmox host manually
 
 `playbooks/k8s.yml` configures a single control-plane node and workers with
 Kubernetes v1.28, installs Calico, and joins only workers that have not yet
-been configured. It does not reboot nodes. Run focused phases when creating
+been configured, so new workers (for example VMs on a second Proxmox host) are added by listing them under `[k8s_worker_nodes]` and re-running the playbook. It does not reboot nodes. Run focused phases when creating
 or rebuilding the cluster:
 
 ```sh
