@@ -15,6 +15,11 @@ http://127.0.0.1:9123 {
 }
 
 {{ caddy_ha_domain }} {
+  # on_demand loads the stored cert; without it HA fails when the wildcard
+  # on-demand site below is present
+  tls {
+    on_demand
+  }
   reverse_proxy {{ caddy_ha_upstream }}
 }
 
