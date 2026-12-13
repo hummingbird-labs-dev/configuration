@@ -117,6 +117,16 @@ caddy_ha_domain: "ha.example.com"          # public hostname Caddy serves
 caddy_ha_upstream: "http://<ha-host>:8123" # Home Assistant upstream
 ```
 
+Optionally set these in `.env` to change the Kubernetes ingress proxy (defaults
+shown). `caddy_k8s_domains` is a list, so add more hostnames to route them all
+to the cluster; each needs a DNS record pointing at the edge host. Caddy
+preserves the `Host` header so ingress-nginx routes by hostname:
+
+```yaml
+caddy_k8s_domains: ["apps.hummingbirdlabs.dev"]
+caddy_k8s_upstream: "http://10.10.1.120:80"   # ingress-nginx LoadBalancer
+```
+
 Then preview and apply (limit to the edge host if desired):
 
 ```sh
@@ -126,8 +136,8 @@ ansible-playbook playbooks/caddy-v2.yml --tags install   # or: config, service, 
 ```
 
 It installs Caddy from its official package repository, renders
-`templates/caddyfile-v2.j2` (one site block reverse-proxying `caddy_ha_domain`
-to `caddy_ha_upstream`), validates it, and enables the service. Caddy obtains
+`templates/caddyfile-v2.j2` (a site block reverse-proxying `caddy_ha_domain`
+to `caddy_ha_upstream`, plus one for `caddy_k8s_domains` to `caddy_k8s_upstream`), validates it, and enables the service. Caddy obtains
 certificates automatically via HTTP-01/TLS-ALPN-01, so ports `80` and `443`
 must be reachable from the internet and `caddy_ha_domain` must resolve to the
 edge host. It also idempotently removes any legacy `caddy-pull-agent` units
