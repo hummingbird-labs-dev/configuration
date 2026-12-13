@@ -133,14 +133,14 @@ playbook also idempotently removes any legacy `caddy-pull-agent` units.
 
 The internal edge playbook (`playbooks/internal-edge.yml`) builds Caddy with the
 Cloudflare DNS module on the `internal-edge` LXC (`[internal_edge]` in
-`hosts.ini`). It terminates TLS for the LAN with one wildcard certificate
-(`*.<internal_edge_domain>`, Cloudflare DNS-01) and reverse-proxies each entry of
-`internal_edge_services` at `<name>.<internal_edge_domain>`; unknown hostnames
-are dropped. Set `cloudflare_api_token`, `internal_edge_acme_email`,
-`internal_edge_domain` and `internal_edge_services` in the Git-ignored `.env`
-(placeholders in `.env.example`). Add or remove a service by editing that list and
-re-running the playbook. Point LAN DNS (for example UniFi local DNS) for
-`*.<internal_edge_domain>` at the `internal-edge` host.
+`hosts.ini`) and, like the external edge, only bootstraps it: the `edge-deploy`
+user, `caddy.env` (Cloudflare token, ACME email, `INTERNAL_HOSTS`,
+`INTERNAL_UPSTREAM`) and an empty Caddyfile. The Caddyfile itself is
+`internal/Caddyfile` in the `edge` repo and is deployed by the same pipeline.
+Set `cloudflare_api_token`, `internal_edge_acme_email`, `internal_edge_hosts`,
+`internal_edge_upstream` and `caddy_deploy_public_key` in the Git-ignored `.env`
+(placeholders in `.env.example`). Point LAN DNS (for example UniFi local DNS) for
+the internal hostnames at the `internal-edge` host.
 
 The monitoring playbook installs Prometheus from the distribution repository
 and Grafana from its signed official repository, then enables both services.

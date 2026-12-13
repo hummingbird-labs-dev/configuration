@@ -1,5 +1,5 @@
 ---
-- name: Configure internal edge Caddy (real TLS for LAN hostnames)
+- name: Configure internal edge Caddy (config is deployed from the edge repo)
   hosts: internal_edge
   become: true
   gather_facts: true
@@ -14,6 +14,7 @@
     caddy_environment_path: /etc/caddy/caddy.env
     caddy_systemd_override_path: /etc/systemd/system/caddy.service.d/override.conf
     caddy_service_name: caddy
+    caddy_deploy_user: edge-deploy
 
   pre_tasks:
     - name: Validate internal edge variables are configured in .env
@@ -24,12 +25,14 @@
           - cloudflare_api_token != "replace-with-cloudflare-api-token"
           - internal_edge_acme_email is defined
           - internal_edge_acme_email != "replace-with-acme-email"
-          - internal_edge_domain is defined
-          - internal_edge_domain != "replace-with-lan-domain"
-          - internal_edge_services is defined
-          - internal_edge_services | length > 0
-          - internal_edge_services | selectattr('name', 'defined') | list | length == internal_edge_services | length
-        fail_msg: Set cloudflare_api_token, internal_edge_acme_email, internal_edge_domain, and internal_edge_services in .env before running this playbook.
+          - internal_edge_hosts is defined
+          - internal_edge_hosts | length > 0
+          - internal_edge_hosts != "replace-with-internal-hosts"
+          - internal_edge_upstream is defined
+          - internal_edge_upstream != "replace-with-internal-upstream"
+          - caddy_deploy_public_key is defined
+          - caddy_deploy_public_key is match("^ssh-")
+        fail_msg: Set cloudflare_api_token, internal_edge_acme_email, internal_edge_hosts, internal_edge_upstream, and caddy_deploy_public_key in .env before running this playbook.
       no_log: true
       tags: [always, caddy]
 
@@ -95,10 +98,41 @@
       notify: Restart Caddy
       tags: [caddy, install]
 
-    - name: Write Cloudflare credentials for Caddy
+    - name: Create the edge deploy user
+      ansible.builtin.user:
+        name: "{{ caddy_deploy_user }}"
+        shell: /bin/bash
+        groups: caddy
+        append: true
+        create_home: true
+      tags: [caddy, deploy]
+
+    - name: Authorize the GitHub Actions deploy key
+      ansible.posix.authorized_key:
+        user: "{{ caddy_deploy_user }}"
+        key: "{{ caddy_deploy_public_key }}"
+        exclusive: true
+      tags: [caddy, deploy]
+
+    - name: Allow the deploy user to reload Caddy only
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/edge-deploy
+        content: |
+          {{ caddy_deploy_user }} ALL=(root) NOPASSWD: /usr/bin/systemctl reload {{ caddy_service_name }}
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+      tags: [caddy, deploy]
+
+    - name: Store Caddy runtime environment (token, hosts, upstream)
       ansible.builtin.copy:
         dest: "{{ caddy_environment_path }}"
-        content: "CLOUDFLARE_API_TOKEN={{ cloudflare_api_token }}\n"
+        content: |
+          CLOUDFLARE_API_TOKEN={{ cloudflare_api_token }}
+          CADDY_ACME_EMAIL={{ internal_edge_acme_email }}
+          INTERNAL_HOSTS={{ internal_edge_hosts }}
+          INTERNAL_UPSTREAM={{ internal_edge_upstream }}
         owner: root
         group: caddy
         mode: "0640"
@@ -127,21 +161,23 @@
       notify: Restart Caddy
       tags: [caddy, config]
 
-    - name: Deploy Caddyfile
-      ansible.builtin.template:
-        src: "{{ playbook_dir }}/../templates/internal-edge.Caddyfile.j2"
+    - name: Seed an empty Caddyfile (the edge repo pipeline owns its contents)
+      ansible.builtin.copy:
         dest: "{{ caddy_config_path }}"
-        owner: root
+        content: |
+          # Managed by the edge repository deploy pipeline.
+        force: false
+        owner: "{{ caddy_deploy_user }}"
         group: caddy
         mode: "0644"
-      notify: Restart Caddy
       tags: [caddy, config]
 
-    - name: Validate Caddy configuration
-      ansible.builtin.shell: set -a; . {{ caddy_environment_path }}; caddy validate --config {{ caddy_config_path }} --adapter caddyfile
-      args:
-        executable: /bin/bash
-      changed_when: false
+    - name: Let the deploy user replace the Caddyfile
+      ansible.builtin.file:
+        path: "{{ caddy_config_path }}"
+        owner: "{{ caddy_deploy_user }}"
+        group: caddy
+        mode: "0644"
       tags: [caddy, config]
 
     - name: Ensure Caddy service is enabled and started
