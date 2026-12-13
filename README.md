@@ -46,7 +46,7 @@ chmod 600 .env
 
 Edit `.env` to provide the GitHub personal access token and the Caddy values
 used by `playbooks/caddy-v2.yml` (`caddy_acme_email`, `caddy_ha_domain`,
-`caddy_ha_upstream`, `caddy_k8s_domain`, `caddy_k8s_upstream`). The runner playbook requires a classic personal access token with
+`caddy_ha_upstream`, `caddy_k8s_domains`, `caddy_k8s_upstream`). The runner playbook requires a classic personal access token with
 `admin:org`; private-repository runners also need `repo` access. `.env` is
 YAML despite its name and is ignored by Git. Use an encrypted Ansible Vault
 file instead of plaintext `.env` when collaborating or automating applies.
@@ -105,7 +105,7 @@ ansible-playbook playbooks/monitoring.yml --limit 10.10.1.103
 The external edge playbook (`playbooks/caddy-v2.yml`) deploys a plain Caddy
 (no Cloudflare token or custom build) to the `external-edge` LXC
 (`[caddy_reverse_proxies]` in `hosts.ini`). It serves exactly two reverse
-proxies: Home Assistant and the Kubernetes ingress. No hostnames or upstreams
+proxies: Home Assistant and an explicit (optionally empty) list of Kubernetes ingress hostnames. No hostnames or upstreams
 live in Git; set them in the local, Git-ignored `.env` (placeholders live in
 `.env.example`). The playbook asserts they are set and not placeholders before
 making changes:
@@ -114,16 +114,21 @@ making changes:
 caddy_acme_email: "you@example.com"          # ACME account email
 caddy_ha_domain: "ha.example.com"            # Home Assistant hostname
 caddy_ha_upstream: "http://<ha-host>:8123"   # Home Assistant upstream
-caddy_k8s_domain: "*.example.com"            # wildcard routed to k8s
+caddy_k8s_domains: ["app.example.com"]       # explicit k8s hostnames (no wildcards)
 caddy_k8s_upstream: "http://<ingress-ip>:80" # ingress-nginx LoadBalancer
 ```
 
-Caddy preserves the `Host` header, so ingress-nginx routes by hostname. The
-Home Assistant host is matched first; every other subdomain of the wildcard goes
-to the cluster. Create a wildcard DNS record (`*.example.com`) pointing at the
-edge host. Certificates for wildcard subdomains are issued on demand per
-hostname (HTTP-01, no DNS API token) and only for names under the wildcard,
-enforced by a local-only `ask` endpoint in the Caddyfile. Preview and apply:
+Caddy preserves the `Host` header, so ingress-nginx routes by hostname. Only the
+hostnames listed in `caddy_k8s_domains` are exposed to the internet; anything
+else gets no certificate and no route, so the edge, not the cluster, controls
+what is public. Each hostname needs a DNS record pointing at the edge host.
+
+To expose another cluster service, add its hostname to `caddy_k8s_domains` in
+`.env`, add the DNS record, and run
+`ansible-playbook playbooks/caddy-v2.yml --tags config` (Caddy is restarted; no
+rebuild needed). Remove a hostname the same way to unpublish it.
+
+Preview and apply:
 
 ```sh
 ansible-playbook playbooks/caddy-v2.yml --check --diff
