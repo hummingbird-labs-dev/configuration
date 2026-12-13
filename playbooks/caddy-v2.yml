@@ -22,6 +22,10 @@
           - caddy_acme_email is defined
           - caddy_acme_email | length > 0
           - caddy_acme_email != "replace-with-acme-email"
+          - caddy_root_host is defined
+          - caddy_root_host | length > 0
+          - caddy_ha_host is defined
+          - caddy_ha_host | length > 0
           - caddy_ha_upstream is defined
           - caddy_ha_upstream | length > 0
           - caddy_ha_upstream != "replace-with-ha-upstream"
@@ -30,7 +34,7 @@
           - caddy_k8s_upstream != "replace-with-k8s-upstream"
           - caddy_deploy_public_key is defined
           - caddy_deploy_public_key is match("^ssh-")
-        fail_msg: Set caddy_acme_email, caddy_ha_upstream, caddy_k8s_upstream, and caddy_deploy_public_key in .env before running this playbook.
+        fail_msg: Set caddy_acme_email, caddy_root_host, caddy_ha_host, caddy_ha_upstream, caddy_k8s_upstream, and caddy_deploy_public_key in .env before running this playbook.
       tags: [always, caddy]
 
   tasks:
@@ -121,6 +125,8 @@
         dest: "{{ caddy_environment_path }}"
         content: |
           CADDY_ACME_EMAIL={{ caddy_acme_email }}
+          CADDY_ROOT_HOST={{ caddy_root_host }}
+          CADDY_HA_HOST={{ caddy_ha_host }}
           CADDY_HA_UPSTREAM={{ caddy_ha_upstream }}
           CADDY_K8S_UPSTREAM={{ caddy_k8s_upstream }}
         owner: root

@@ -44,7 +44,7 @@ chmod 600 .env
 ```
 
 Edit `.env` to provide the Caddy values used by `playbooks/caddy-v2.yml`
-(`caddy_acme_email`, `caddy_ha_upstream`, `caddy_k8s_upstream`,
+(`caddy_acme_email`, `caddy_root_host`, `caddy_ha_host`, `caddy_ha_upstream`, `caddy_k8s_upstream`,
 `caddy_deploy_public_key`) and `playbooks/internal-edge.yml` (see below). `.env` is
 YAML despite its name and is ignored by Git. Use an encrypted Ansible Vault
 file instead of plaintext `.env` when collaborating or automating applies.
@@ -111,6 +111,8 @@ overwrites it. Set these in the local, Git-ignored `.env` (placeholders in
 
 ```yaml
 caddy_acme_email: "you@example.com"             # ACME account email
+caddy_root_host: "<root-hostname>"             # apex site served from k8s
+caddy_ha_host: "<ha-hostname>"               # Home Assistant public hostname
 caddy_ha_upstream: "http://<ha-host>:8123"      # Home Assistant upstream
 caddy_k8s_upstream: "http://<ingress-ip>:80"    # ingress-nginx LoadBalancer
 caddy_deploy_public_key: "ssh-ed25519 AAAA..."  # public half of the deploy key
