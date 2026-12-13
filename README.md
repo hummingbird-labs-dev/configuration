@@ -43,9 +43,8 @@ cp hosts.ini.example hosts.ini
 chmod 600 .env
 ```
 
-Edit `.env` to provide the Caddy values used by `playbooks/caddy-v2.yml`
-(`caddy_acme_email`, `caddy_root_host`, `caddy_ha_host`, `caddy_ha_upstream`, `caddy_k8s_upstream`,
-`caddy_deploy_public_key`) and `playbooks/internal-edge.yml` (see below). `.env` is
+Edit `.env` to set `caddy_deploy_public_key` (used by both edge playbooks; Caddy
+runtime values come from Infisical via the `edge` pipeline, see below). `.env` is
 YAML despite its name and is ignored by Git. Use an encrypted Ansible Vault
 file instead of plaintext `.env` when collaborating or automating applies.
 
@@ -102,19 +101,15 @@ ansible-playbook playbooks/monitoring.yml --limit 10.10.1.103
 
 The external edge playbook (`playbooks/caddy-v2.yml`) bootstraps the
 `external-edge` LXC (`[caddy_reverse_proxies]` in `hosts.ini`). It installs Caddy
-from its official repository, stores runtime values in `/etc/caddy/caddy.env`,
-and creates a restricted `edge-deploy` user (it may only reload Caddy) used by
-GitHub Actions. **The Caddyfile lives in the [`edge`](../edge) repo (`external/Caddyfile`)** and is
-deployed by its pipeline; this playbook only seeds a placeholder and never
-overwrites it. Set these in the local, Git-ignored `.env` (placeholders in
-`.env.example`); the playbook asserts they are set:
+from its official repository, seeds a placeholder `/etc/caddy/caddy.env`,
+and creates a restricted `edge-deploy` user (it may only replace the Caddyfile and
+`caddy.env`, and reload/restart Caddy) used by GitHub Actions. **The Caddyfile and
+`caddy.env` are owned by the [`edge`](../edge) repo pipeline**: it writes `caddy.env`
+from Infisical (`/edge/external`) at deploy time, and this playbook only seeds
+placeholders and never overwrites them. Only `caddy_deploy_public_key` is needed in
+the local, Git-ignored `.env` (placeholder in `.env.example`):
 
 ```yaml
-caddy_acme_email: "you@example.com"             # ACME account email
-caddy_root_host: "<root-hostname>"             # apex site served from k8s
-caddy_ha_host: "<ha-hostname>"               # Home Assistant public hostname
-caddy_ha_upstream: "http://<ha-host>:8123"      # Home Assistant upstream
-caddy_k8s_upstream: "http://<ingress-ip>:80"    # ingress-nginx LoadBalancer
 caddy_deploy_public_key: "ssh-ed25519 AAAA..."  # public half of the deploy key
 ```
 
@@ -134,12 +129,11 @@ playbook also idempotently removes any legacy `caddy-pull-agent` units.
 The internal edge playbook (`playbooks/internal-edge.yml`) builds Caddy with the
 Cloudflare DNS module on the `internal-edge` LXC (`[internal_edge]` in
 `hosts.ini`) and, like the external edge, only bootstraps it: the `edge-deploy`
-user, `caddy.env` (Cloudflare token, ACME email, `INTERNAL_HOSTS`,
-`INTERNAL_UPSTREAM`) and an empty Caddyfile. The Caddyfile itself is
-`internal/Caddyfile` in the `edge` repo and is deployed by the same pipeline.
-Set `cloudflare_api_token`, `internal_edge_acme_email`, `internal_edge_hosts`,
-`internal_edge_upstream` and `caddy_deploy_public_key` in the Git-ignored `.env`
-(placeholders in `.env.example`). Point LAN DNS (for example UniFi local DNS) for
+user, a placeholder `caddy.env` and an empty Caddyfile. The Caddyfile is
+`internal/Caddyfile` in the `edge` repo and `caddy.env` (`CLOUDFLARE_API_TOKEN`,
+`CADDY_ACME_EMAIL`, `INTERNAL_HOSTS`, `INTERNAL_UPSTREAM`) comes from Infisical
+`/edge/internal`; the same pipeline deploys both. Only `caddy_deploy_public_key` is
+needed in the Git-ignored `.env` (placeholders in `.env.example`). Point LAN DNS (for example UniFi local DNS) for
 the internal hostnames at the `internal-edge` host.
 
 The monitoring playbook installs Prometheus from the distribution repository
