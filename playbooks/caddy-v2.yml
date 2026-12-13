@@ -16,25 +16,12 @@
     caddy_deploy_user: edge-deploy
 
   pre_tasks:
-    - name: Validate Caddy variables are configured in .env
+    - name: Validate the deploy public key is configured in .env
       ansible.builtin.assert:
         that:
-          - caddy_acme_email is defined
-          - caddy_acme_email | length > 0
-          - caddy_acme_email != "replace-with-acme-email"
-          - caddy_root_host is defined
-          - caddy_root_host | length > 0
-          - caddy_ha_host is defined
-          - caddy_ha_host | length > 0
-          - caddy_ha_upstream is defined
-          - caddy_ha_upstream | length > 0
-          - caddy_ha_upstream != "replace-with-ha-upstream"
-          - caddy_k8s_upstream is defined
-          - caddy_k8s_upstream | length > 0
-          - caddy_k8s_upstream != "replace-with-k8s-upstream"
           - caddy_deploy_public_key is defined
           - caddy_deploy_public_key is match("^ssh-")
-        fail_msg: Set caddy_acme_email, caddy_root_host, caddy_ha_host, caddy_ha_upstream, caddy_k8s_upstream, and caddy_deploy_public_key in .env before running this playbook.
+        fail_msg: Set caddy_deploy_public_key in .env before running this playbook.
       tags: [always, caddy]
 
   tasks:
@@ -109,30 +96,34 @@
         state: present
       tags: [caddy, deploy]
 
-    - name: Allow the deploy user to reload Caddy only
+    - name: Allow the deploy user to reload and restart Caddy only
       ansible.builtin.copy:
         dest: /etc/sudoers.d/edge-deploy
         content: |
-          {{ caddy_deploy_user }} ALL=(root) NOPASSWD: /usr/bin/systemctl reload {{ caddy_service_name }}
+          {{ caddy_deploy_user }} ALL=(root) NOPASSWD: /usr/bin/systemctl reload {{ caddy_service_name }}, /usr/bin/systemctl restart {{ caddy_service_name }}
         owner: root
         group: root
         mode: "0440"
         validate: /usr/sbin/visudo -cf %s
       tags: [caddy, deploy]
 
-    - name: Store Caddy runtime environment (upstreams and ACME email)
+    - name: Seed an empty Caddy environment file (the edge repo pipeline writes it from Infisical)
       ansible.builtin.copy:
         dest: "{{ caddy_environment_path }}"
         content: |
-          CADDY_ACME_EMAIL={{ caddy_acme_email }}
-          CADDY_ROOT_HOST={{ caddy_root_host }}
-          CADDY_HA_HOST={{ caddy_ha_host }}
-          CADDY_HA_UPSTREAM={{ caddy_ha_upstream }}
-          CADDY_K8S_UPSTREAM={{ caddy_k8s_upstream }}
-        owner: root
+          # Managed by the edge repository deploy pipeline (values come from Infisical).
+        force: false
+        owner: "{{ caddy_deploy_user }}"
         group: caddy
         mode: "0640"
-      notify: Restart Caddy
+      tags: [caddy, config]
+
+    - name: Let the deploy user replace the Caddy environment file
+      ansible.builtin.file:
+        path: "{{ caddy_environment_path }}"
+        owner: "{{ caddy_deploy_user }}"
+        group: caddy
+        mode: "0640"
       tags: [caddy, config]
 
     - name: Create Caddy systemd override directory
