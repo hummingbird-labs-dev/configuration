@@ -14,7 +14,7 @@ requirements.yml               # Required Ansible collections
 playbooks/
   caddy-v2.yml                 # External edge Caddy playbook (automatic HTTPS)
   container-registry.yml       # Docker Registry service playbook
-  github-runner.yml            # GitHub Actions runner service playbook
+  internal-edge.yml            # Internal edge Caddy playbook (LAN wildcard TLS)
   k8s.yml                      # Kubernetes control-plane and worker setup
   monitoring.yml               # Prometheus and Grafana service playbook
   sync-keys.yml                # Distribute managed-host SSH public keys
@@ -43,10 +43,9 @@ cp hosts.ini.example hosts.ini
 chmod 600 .env
 ```
 
-Edit `.env` to provide the GitHub personal access token and the Caddy values
-used by `playbooks/caddy-v2.yml` (`caddy_acme_email`, `caddy_ha_upstream`,
-`caddy_k8s_upstream`, `caddy_deploy_public_key`). The runner playbook requires a classic personal access token with
-`admin:org`; private-repository runners also need `repo` access. `.env` is
+Edit `.env` to provide the Caddy values used by `playbooks/caddy-v2.yml`
+(`caddy_acme_email`, `caddy_ha_upstream`, `caddy_k8s_upstream`,
+`caddy_deploy_public_key`) and `playbooks/internal-edge.yml` (see below). `.env` is
 YAML despite its name and is ignored by Git. Use an encrypted Ansible Vault
 file instead of plaintext `.env` when collaborating or automating applies.
 
@@ -91,7 +90,7 @@ change.
 | External edge (Caddy)  | `ansible-playbook playbooks/caddy-v2.yml --check --diff`           | `ansible-playbook playbooks/caddy-v2.yml`           |
 | Container registry     | `ansible-playbook playbooks/container-registry.yml --check --diff` | `ansible-playbook playbooks/container-registry.yml` |
 | Monitoring             | `ansible-playbook playbooks/monitoring.yml --check --diff`         | `ansible-playbook playbooks/monitoring.yml`         |
-| GitHub Actions runners | `ansible-playbook playbooks/github-runner.yml --check --diff`      | `ansible-playbook playbooks/github-runner.yml`      |
+| Internal edge (Caddy)  | `ansible-playbook playbooks/internal-edge.yml --check --diff`      | `ansible-playbook playbooks/internal-edge.yml`      |
 | Kubernetes cluster     | Review the playbook and inventory                                  | `ansible-playbook playbooks/k8s.yml`                |
 
 Target a single host or inventory group during incremental rollout:
@@ -130,16 +129,16 @@ merge to `main` (see its README); no playbook run is needed. Ports `80` and
 `443` must be reachable from the internet for automatic certificates. The
 playbook also idempotently removes any legacy `caddy-pull-agent` units.
 
-The GitHub runner playbook preserves persistent, root-owned runners in
-`/root/actions-runner`. It only requests GitHub's one-hour registration token
-when the runner is not yet configured, then enables the runner service. Run a
-specific phase when needed:
-
-```sh
-ansible-playbook playbooks/github-runner.yml --tags install
-ansible-playbook playbooks/github-runner.yml --tags configure
-ansible-playbook playbooks/github-runner.yml --tags service
-```
+The internal edge playbook (`playbooks/internal-edge.yml`) builds Caddy with the
+Cloudflare DNS module on the `internal-edge` LXC (`[internal_edge]` in
+`hosts.ini`). It terminates TLS for the LAN with one wildcard certificate
+(`*.<internal_edge_domain>`, Cloudflare DNS-01) and reverse-proxies each entry of
+`internal_edge_services` at `<name>.<internal_edge_domain>`; unknown hostnames
+are dropped. Set `cloudflare_api_token`, `internal_edge_acme_email`,
+`internal_edge_domain` and `internal_edge_services` in the Git-ignored `.env`
+(placeholders in `.env.example`). Add or remove a service by editing that list and
+re-running the playbook. Point LAN DNS (for example UniFi local DNS) for
+`*.<internal_edge_domain>` at the `internal-edge` host.
 
 The monitoring playbook installs Prometheus from the distribution repository
 and Grafana from its signed official repository, then enables both services.

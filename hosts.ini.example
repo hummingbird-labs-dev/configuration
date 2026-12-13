@@ -2,9 +2,8 @@
 [caddy_reverse_proxies]
 <external-edge-host>
 
-[github_runners]
-<github-runner-host-1>
-<github-runner-host-2>
+[internal_edge]
+<internal-edge-host>
 
 [monitoring]
 <monitoring-host>

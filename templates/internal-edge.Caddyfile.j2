@@ -1,0 +1,28 @@
+{
+  email {{ internal_edge_acme_email }}
+  servers {
+    metrics
+  }
+}
+
+# One wildcard certificate (Cloudflare DNS-01) covers every LAN hostname.
+*.{{ internal_edge_domain }} {
+  tls {
+    dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+  }
+{% for service in internal_edge_services %}
+
+  @{{ service.name | replace('-', '_') }} host {{ service.name }}.{{ internal_edge_domain }}
+  handle @{{ service.name | replace('-', '_') }} {
+{% if service.upstream is defined %}
+    reverse_proxy {{ service.upstream }}
+{% else %}
+    metrics
+{% endif %}
+  }
+{% endfor %}
+
+  handle {
+    abort
+  }
+}
