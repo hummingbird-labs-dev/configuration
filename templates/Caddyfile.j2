@@ -1,4 +1,10 @@
-# Caddy configuration
-:80 {
-    respond "Hello, World!"
+{
+  email {{ caddy_acme_email }}
+}
+
+{{ caddy_ha_domain }} {
+  tls {
+    dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+  }
+  reverse_proxy {{ caddy_ha_upstream }}
 }

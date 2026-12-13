@@ -110,10 +110,10 @@ ansible-playbook playbooks/caddy.yml --tags config
 
 It installs Caddy from its official package repository, adds the Cloudflare
 DNS module when absent, stores the token in `/etc/caddy/caddy.env` with
-restrictive permissions, and validates `templates/Caddyfile.j2` before
-restarting Caddy. The committed Caddyfile is only a `Hello, World!`
-placeholder; define your domains and reverse-proxy routes before exposing the
-host publicly.
+restrictive permissions, renders `templates/Caddyfile.j2` for the standalone
+Home Assistant reverse proxy (`ha.hummingbirdlabs.dev`), and validates it
+before restarting Caddy. It also idempotently removes any legacy
+`caddy-pull-agent` units and script if present.
 
 The GitHub runner playbook preserves persistent, root-owned runners in
 `/root/actions-runner`. It only requests GitHub's one-hour registration token
