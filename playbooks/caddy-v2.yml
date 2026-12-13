@@ -1,5 +1,5 @@
 ---
-- name: Configure external edge Caddy reverse proxy (Home Assistant and Kubernetes ingress)
+- name: Configure external edge Caddy (config is deployed from the edge repo)
   hosts: caddy_reverse_proxies
   become: true
   gather_facts: true
@@ -10,7 +10,10 @@
     caddy_apt_key_url: https://dl.cloudsmith.io/public/caddy/stable/gpg.key
     caddy_apt_repository_url: https://dl.cloudsmith.io/public/caddy/stable/deb/debian
     caddy_config_path: /etc/caddy/Caddyfile
+    caddy_environment_path: /etc/caddy/caddy.env
+    caddy_systemd_override_path: /etc/systemd/system/caddy.service.d/override.conf
     caddy_service_name: caddy
+    caddy_deploy_user: edge-deploy
 
   pre_tasks:
     - name: Validate Caddy variables are configured in .env
@@ -19,18 +22,15 @@
           - caddy_acme_email is defined
           - caddy_acme_email | length > 0
           - caddy_acme_email != "replace-with-acme-email"
-          - caddy_ha_domain is defined
-          - caddy_ha_domain | length > 0
-          - caddy_ha_domain != "replace-with-ha-domain"
           - caddy_ha_upstream is defined
           - caddy_ha_upstream | length > 0
           - caddy_ha_upstream != "replace-with-ha-upstream"
-          - caddy_k8s_domains | default([]) is sequence
-          - caddy_k8s_domains | default([]) is not string
-          - caddy_k8s_domains | default([]) | select('match', '^\\*') | list | length == 0
-          - "'replace-with-k8s-domain' not in (caddy_k8s_domains | default([]))"
-          - (caddy_k8s_domains | default([]) | length == 0) or (caddy_k8s_upstream is defined and caddy_k8s_upstream | length > 0 and caddy_k8s_upstream != "replace-with-k8s-upstream")
-        fail_msg: Set caddy_acme_email, caddy_ha_domain, caddy_ha_upstream, and (optionally) caddy_k8s_domains (explicit list, no wildcards) with caddy_k8s_upstream in .env before running this playbook.
+          - caddy_k8s_upstream is defined
+          - caddy_k8s_upstream | length > 0
+          - caddy_k8s_upstream != "replace-with-k8s-upstream"
+          - caddy_deploy_public_key is defined
+          - caddy_deploy_public_key is match("^ssh-")
+        fail_msg: Set caddy_acme_email, caddy_ha_upstream, caddy_k8s_upstream, and caddy_deploy_public_key in .env before running this playbook.
       tags: [always, caddy]
 
   tasks:
@@ -89,26 +89,80 @@
       notify: Restart Caddy
       tags: [caddy, install]
 
-    - name: Deploy Caddyfile
-      ansible.builtin.template:
-        src: "{{ playbook_dir }}/../templates/caddyfile-v2.j2"
-        dest: "{{ caddy_config_path }}"
+    - name: Create the edge deploy user
+      ansible.builtin.user:
+        name: "{{ caddy_deploy_user }}"
+        shell: /bin/bash
+        groups: caddy
+        append: true
+        create_home: true
+      tags: [caddy, deploy]
+
+    - name: Authorize the GitHub Actions deploy key
+      ansible.posix.authorized_key:
+        user: "{{ caddy_deploy_user }}"
+        key: "{{ caddy_deploy_public_key }}"
+        state: present
+      tags: [caddy, deploy]
+
+    - name: Allow the deploy user to reload Caddy only
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/edge-deploy
+        content: |
+          {{ caddy_deploy_user }} ALL=(root) NOPASSWD: /usr/bin/systemctl reload {{ caddy_service_name }}
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+      tags: [caddy, deploy]
+
+    - name: Store Caddy runtime environment (upstreams and ACME email)
+      ansible.builtin.copy:
+        dest: "{{ caddy_environment_path }}"
+        content: |
+          CADDY_ACME_EMAIL={{ caddy_acme_email }}
+          CADDY_HA_UPSTREAM={{ caddy_ha_upstream }}
+          CADDY_K8S_UPSTREAM={{ caddy_k8s_upstream }}
         owner: root
         group: caddy
+        mode: "0640"
+      notify: Restart Caddy
+      tags: [caddy, config]
+
+    - name: Create Caddy systemd override directory
+      ansible.builtin.file:
+        path: "{{ caddy_systemd_override_path | dirname }}"
+        state: directory
+        mode: "0755"
+      tags: [caddy, config]
+
+    - name: Load the runtime environment into the Caddy service
+      ansible.builtin.copy:
+        dest: "{{ caddy_systemd_override_path }}"
+        content: |
+          [Service]
+          EnvironmentFile={{ caddy_environment_path }}
         mode: "0644"
       notify: Restart Caddy
       tags: [caddy, config]
 
-    - name: Validate Caddy configuration
-      ansible.builtin.command:
-        argv:
-          - caddy
-          - validate
-          - --config
-          - "{{ caddy_config_path }}"
-          - --adapter
-          - caddyfile
-      changed_when: false
+    - name: Seed an empty Caddyfile (the edge repo pipeline owns its contents)
+      ansible.builtin.copy:
+        dest: "{{ caddy_config_path }}"
+        content: |
+          # Managed by the edge repository deploy pipeline.
+        force: false
+        owner: "{{ caddy_deploy_user }}"
+        group: caddy
+        mode: "0644"
+      tags: [caddy, config]
+
+    - name: Let the deploy user replace the Caddyfile
+      ansible.builtin.file:
+        path: "{{ caddy_config_path }}"
+        owner: "{{ caddy_deploy_user }}"
+        group: caddy
+        mode: "0644"
       tags: [caddy, config]
 
     - name: Ensure Caddy service is enabled and started

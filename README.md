@@ -23,7 +23,6 @@ shared-tasks/
   ssh-generate-key.yml         # Reusable task file
   ssh-ignore-host-check.yml    # Reusable task file
 templates/
-  caddyfile-v2.j2              # Caddyfile deployed by playbooks/caddy-v2.yml
   docker-compose.registry.yml.j2  # Registry Compose file deployed by its playbook
 ```
 
@@ -45,8 +44,8 @@ chmod 600 .env
 ```
 
 Edit `.env` to provide the GitHub personal access token and the Caddy values
-used by `playbooks/caddy-v2.yml` (`caddy_acme_email`, `caddy_ha_domain`,
-`caddy_ha_upstream`, `caddy_k8s_domains`, `caddy_k8s_upstream`). The runner playbook requires a classic personal access token with
+used by `playbooks/caddy-v2.yml` (`caddy_acme_email`, `caddy_ha_upstream`,
+`caddy_k8s_upstream`, `caddy_deploy_public_key`). The runner playbook requires a classic personal access token with
 `admin:org`; private-repository runners also need `repo` access. `.env` is
 YAML despite its name and is ignored by Git. Use an encrypted Ansible Vault
 file instead of plaintext `.env` when collaborating or automating applies.
@@ -102,45 +101,34 @@ ansible-playbook playbooks/caddy-v2.yml --limit caddy_reverse_proxies
 ansible-playbook playbooks/monitoring.yml --limit 10.10.1.103
 ```
 
-The external edge playbook (`playbooks/caddy-v2.yml`) deploys a plain Caddy
-(no Cloudflare token or custom build) to the `external-edge` LXC
-(`[caddy_reverse_proxies]` in `hosts.ini`). It serves exactly two reverse
-proxies: Home Assistant and an explicit (optionally empty) list of Kubernetes ingress hostnames. No hostnames or upstreams
-live in Git; set them in the local, Git-ignored `.env` (placeholders live in
-`.env.example`). The playbook asserts they are set and not placeholders before
-making changes:
+The external edge playbook (`playbooks/caddy-v2.yml`) bootstraps the
+`external-edge` LXC (`[caddy_reverse_proxies]` in `hosts.ini`). It installs Caddy
+from its official repository, stores runtime values in `/etc/caddy/caddy.env`,
+and creates a restricted `edge-deploy` user (it may only reload Caddy) used by
+GitHub Actions. **The Caddyfile lives in the [`edge`](../edge) repo** and is
+deployed by its pipeline; this playbook only seeds a placeholder and never
+overwrites it. Set these in the local, Git-ignored `.env` (placeholders in
+`.env.example`); the playbook asserts they are set:
 
 ```yaml
-caddy_acme_email: "you@example.com"          # ACME account email
-caddy_ha_domain: "ha.example.com"            # Home Assistant hostname
-caddy_ha_upstream: "http://<ha-host>:8123"   # Home Assistant upstream
-caddy_k8s_domains: ["app.example.com"]       # explicit k8s hostnames (no wildcards)
-caddy_k8s_upstream: "http://<ingress-ip>:80" # ingress-nginx LoadBalancer
+caddy_acme_email: "you@example.com"             # ACME account email
+caddy_ha_upstream: "http://<ha-host>:8123"      # Home Assistant upstream
+caddy_k8s_upstream: "http://<ingress-ip>:80"    # ingress-nginx LoadBalancer
+caddy_deploy_public_key: "ssh-ed25519 AAAA..."  # public half of the deploy key
 ```
-
-Caddy preserves the `Host` header, so ingress-nginx routes by hostname. Only the
-hostnames listed in `caddy_k8s_domains` are exposed to the internet; anything
-else gets no certificate and no route, so the edge, not the cluster, controls
-what is public. Each hostname needs a DNS record pointing at the edge host.
-
-To expose another cluster service, add its hostname to `caddy_k8s_domains` in
-`.env`, add the DNS record, and run
-`ansible-playbook playbooks/caddy-v2.yml --tags config` (Caddy is restarted; no
-rebuild needed). Remove a hostname the same way to unpublish it.
 
 Preview and apply:
 
 ```sh
 ansible-playbook playbooks/caddy-v2.yml --check --diff
 ansible-playbook playbooks/caddy-v2.yml
-ansible-playbook playbooks/caddy-v2.yml --tags install   # or: config, service, cleanup
+ansible-playbook playbooks/caddy-v2.yml --tags config   # or: install, service, cleanup
 ```
 
-It installs Caddy from its official package repository, renders
-`templates/caddyfile-v2.j2`, validates it, and enables the service. Caddy
-obtains certificates automatically via HTTP-01/TLS-ALPN-01, so ports `80` and
-`443` must be reachable from the internet. It also idempotently removes any
-legacy `caddy-pull-agent` units and script.
+To publish or unpublish a hostname, edit the `Caddyfile` in the `edge` repo and
+merge to `main` (see its README); no playbook run is needed. Ports `80` and
+`443` must be reachable from the internet for automatic certificates. The
+playbook also idempotently removes any legacy `caddy-pull-agent` units.
 
 The GitHub runner playbook preserves persistent, root-owned runners in
 `/root/actions-runner`. It only requests GitHub's one-hour registration token
