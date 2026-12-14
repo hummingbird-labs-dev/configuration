@@ -131,7 +131,7 @@ distribution `prometheus-node-exporter` package on the edge LXCs
 (`[caddy_reverse_proxies]` and `[internal_edge]`) and enables it on port `9100`.
 The in-cluster Prometheus scrapes those hosts; the target list
 (`NODE_EXPORTER_TARGETS`, comma-separated `host:9100`) lives in Infisical
-`/platform-services`, not in git. Cluster nodes are covered by the chart's
+`/platform-services/monitoring`, not in git. Cluster nodes are covered by the chart's
 node-exporter DaemonSet. Install node-exporter on the Proxmox host manually
 (`apt install prometheus-node-exporter`) and add it to `NODE_EXPORTER_TARGETS`.
 
