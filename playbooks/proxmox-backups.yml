@@ -10,7 +10,7 @@
     - ../.env
   vars:
     backup_job_id: lxc-platform-services
-    backup_vmids: "105,106"
+    backup_vmids: "102,103"
     backup_schedule: "02:30"
     backup_retention: keep-daily=7,keep-weekly=4,keep-monthly=3
 
