@@ -1,0 +1,15 @@
+---
+# Removes the SSH deploy account the old push pipeline used. Run after the Infisical agent has been
+# switched to the new account (flush handlers first, or the old account's process still runs).
+- name: Remove the old deploy sudoers entry
+  ansible.builtin.file:
+    path: /etc/sudoers.d/edge-deploy
+    state: absent
+  tags: [caddy, cleanup]
+
+- name: Remove the old deploy account (and its authorized SSH key)
+  ansible.builtin.user:
+    name: edge-deploy
+    state: absent
+    remove: true
+  tags: [caddy, cleanup]

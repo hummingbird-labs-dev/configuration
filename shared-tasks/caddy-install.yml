@@ -1,12 +1,4 @@
 ---
-- name: Validate the deploy public key is configured in .env
-  ansible.builtin.assert:
-    that:
-      - caddy_deploy_public_key is defined
-      - caddy_deploy_public_key is match("^ssh-")
-    fail_msg: Set caddy_deploy_public_key in .env before running this playbook.
-  tags: [always, caddy]
-
 - name: Install Caddy repository prerequisites
   ansible.builtin.apt:
     name:

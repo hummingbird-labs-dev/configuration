@@ -8,6 +8,7 @@
     - ../vars/caddy.yml
     - ../vars/services.yml
   vars:
+    caddyfile_sync_url: "{{ caddyfile_sync_base_url }}/external/Caddyfile"
     infisical_agent_secret_path: /edge/external
     infisical_agent_client_id: "{{ external_edge_agent_client_id }}"
     infisical_agent_client_secret: "{{ external_edge_agent_client_secret }}"
@@ -28,11 +29,17 @@
     - name: Caddy - Install from the official repository
       ansible.builtin.import_tasks: ../shared-tasks/caddy-install.yml
 
-    - name: Caddy - Set up the deploy user and seed config files
-      ansible.builtin.import_tasks: ../shared-tasks/caddy-deploy-setup.yml
+    - name: Caddy - Set up the config account, sync timer and seed files
+      ansible.builtin.import_tasks: ../shared-tasks/caddy-config-setup.yml
 
     - name: Infisical agent - render the Caddy environment from Infisical
       ansible.builtin.import_tasks: ../shared-tasks/infisical-agent.yml
+
+    - name: Apply handlers so no process still runs as the old deploy account
+      ansible.builtin.meta: flush_handlers
+
+    - name: Caddy - Remove the old SSH deploy account
+      ansible.builtin.import_tasks: ../shared-tasks/caddy-legacy-cleanup.yml
 
   handlers:
     - ansible.builtin.import_tasks: ../shared-tasks/caddy-handlers.yml

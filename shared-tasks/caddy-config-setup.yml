@@ -1,0 +1,138 @@
+---
+# Bootstrap only. The Caddyfile is pulled from the edge repo by caddyfile-sync (below) and
+# /etc/caddy/caddy.env is rendered by the Infisical agent; neither is written by Ansible after this.
+- name: Create the unprivileged account that owns Caddy's config (no login, no SSH key)
+  ansible.builtin.user:
+    name: "{{ caddy_config_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+    groups: caddy
+    append: true
+  tags: [caddy, config]
+
+- name: Allow the config account to reload and restart Caddy only
+  ansible.builtin.copy:
+    dest: "/etc/sudoers.d/{{ caddy_config_user }}"
+    content: |
+      {{ caddy_config_user }} ALL=(root) NOPASSWD: /usr/bin/systemctl reload {{ caddy_service_name }}, /usr/bin/systemctl restart {{ caddy_service_name }}
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+  tags: [caddy, config]
+
+- name: Seed an empty Caddy environment file
+  ansible.builtin.copy:
+    dest: "{{ caddy_environment_path }}"
+    content: |
+      # Rendered by the Infisical agent from Infisical.
+    force: false
+    owner: "{{ caddy_config_user }}"
+    group: caddy
+    mode: "0640"
+  tags: [caddy, config]
+
+- name: Let the config account own the Caddy environment file
+  ansible.builtin.file:
+    path: "{{ caddy_environment_path }}"
+    owner: "{{ caddy_config_user }}"
+    group: caddy
+    mode: "0640"
+  tags: [caddy, config]
+
+- name: Create the Caddy systemd override directory
+  ansible.builtin.file:
+    path: "{{ caddy_systemd_override_path | dirname }}"
+    state: directory
+    mode: "0755"
+  tags: [caddy, config]
+
+- name: Load the environment file into the Caddy service
+  ansible.builtin.copy:
+    dest: "{{ caddy_systemd_override_path }}"
+    content: |
+      [Service]
+      EnvironmentFile={{ caddy_environment_path }}
+    mode: "0644"
+  notify: Restart Caddy
+  tags: [caddy, config]
+
+- name: Seed an empty Caddyfile
+  ansible.builtin.copy:
+    dest: "{{ caddy_config_path }}"
+    content: |
+      # Managed by caddyfile-sync (pulled from the edge repo).
+    force: false
+    owner: "{{ caddy_config_user }}"
+    group: caddy
+    mode: "0644"
+  tags: [caddy, config]
+
+- name: Let the config account replace the Caddyfile
+  ansible.builtin.file:
+    path: "{{ caddy_config_path }}"
+    owner: "{{ caddy_config_user }}"
+    group: caddy
+    mode: "0644"
+  tags: [caddy, config]
+
+- name: Install the Caddyfile sync script
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../templates/caddyfile-sync.sh.j2"
+    dest: /usr/local/sbin/caddyfile-sync
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [caddy, config, sync]
+
+- name: Install the Caddyfile sync service and timer
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    content: "{{ item.content }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - name: caddyfile-sync.service
+      content: |
+        [Unit]
+        Description=Pull, validate and apply the Caddyfile from the edge repo
+        After=network-online.target
+        Wants=network-online.target
+
+        [Service]
+        Type=oneshot
+        User={{ caddy_config_user }}
+        ExecStart=/usr/local/sbin/caddyfile-sync
+    - name: caddyfile-sync.timer
+      content: |
+        [Unit]
+        Description=Pull the Caddyfile from the edge repo every {{ caddyfile_sync_interval }}
+
+        [Timer]
+        OnBootSec=1min
+        OnUnitActiveSec={{ caddyfile_sync_interval }}
+        AccuracySec=10s
+
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "{{ item.name }}"
+  register: caddyfile_sync_units
+  tags: [caddy, config, sync]
+
+- name: Enable the Caddyfile sync timer
+  ansible.builtin.systemd:
+    name: caddyfile-sync.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ caddyfile_sync_units.changed }}"
+  tags: [caddy, service, sync]
+
+- name: Ensure Caddy service is enabled and started
+  ansible.builtin.systemd:
+    name: "{{ caddy_service_name }}"
+    enabled: true
+    state: started
+  tags: [caddy, service]

@@ -6,7 +6,12 @@ caddy_config_path: /etc/caddy/Caddyfile
 caddy_environment_path: /etc/caddy/caddy.env
 caddy_systemd_override_path: /etc/systemd/system/caddy.service.d/override.conf
 caddy_service_name: caddy
-caddy_deploy_user: edge-deploy
+caddy_config_user: caddy-config
+
+# Caddyfile pull sync. raw.githubusercontent.com caches for about 5 minutes, so a merge takes up
+# to that long plus one interval to reach the hosts.
+caddyfile_sync_base_url: https://raw.githubusercontent.com/hummingbird-labs-dev/edge/main
+caddyfile_sync_interval: 2min
 
 # Infisical CLI (for the agent on the edge hosts)
 infisical_cli_apt_key_url: https://artifacts-cli.infisical.com/infisical.gpg

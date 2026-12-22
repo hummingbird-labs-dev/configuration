@@ -1,0 +1,32 @@
+#!/bin/bash
+# Managed by Ansible. Pulls the Caddyfile for this host from the public edge repo and applies it
+# only if it differs and `caddy validate` accepts it (against this host's own caddy.env). A rejected
+# or failing file never replaces the running one.
+set -euo pipefail
+umask 022
+url="{{ caddyfile_sync_url }}"
+cfg="{{ caddy_config_path }}"
+envfile="{{ caddy_environment_path }}"
+
+tmp="$(mktemp /tmp/Caddyfile.XXXXXX)"
+trap 'rm -f "$tmp" "$tmp.prev" "$tmp.err"' EXIT
+
+curl -fsS --max-time 20 --retry 2 -o "$tmp" "$url"
+[ -s "$tmp" ] || { echo "downloaded Caddyfile is empty, keeping the current one" >&2; exit 1; }
+cmp -s "$tmp" "$cfg" && exit 0
+
+set -a; . "$envfile"; set +a
+if ! caddy validate --config "$tmp" --adapter caddyfile >/dev/null 2>"$tmp.err"; then
+  echo "new Caddyfile rejected, keeping the current one: $(tail -n 3 "$tmp.err")" >&2
+  exit 1
+fi
+
+cp "$cfg" "$tmp.prev"
+cat "$tmp" > "$cfg"
+if ! sudo -n /usr/bin/systemctl reload {{ caddy_service_name }}; then
+  echo "reload failed, restoring the previous Caddyfile" >&2
+  cat "$tmp.prev" > "$cfg"
+  sudo -n /usr/bin/systemctl reload {{ caddy_service_name }} || true
+  exit 1
+fi
+echo "Caddyfile updated from $url and Caddy reloaded"

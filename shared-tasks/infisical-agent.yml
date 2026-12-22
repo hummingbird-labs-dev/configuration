@@ -48,7 +48,7 @@
     path: /etc/infisical
     state: directory
     owner: root
-    group: "{{ caddy_deploy_user }}"
+    group: "{{ caddy_config_user }}"
     mode: "0750"
   tags: [infisical-agent, config]
 
@@ -56,8 +56,8 @@
   ansible.builtin.copy:
     dest: "/etc/infisical/{{ item.name }}"
     content: "{{ item.value }}"
-    owner: "{{ caddy_deploy_user }}"
-    group: "{{ caddy_deploy_user }}"
+    owner: "{{ caddy_config_user }}"
+    group: "{{ caddy_config_user }}"
     mode: "0600"
   loop:
     - { name: client-id, value: "{{ infisical_agent_client_id }}" }
@@ -73,7 +73,7 @@
     src: "{{ playbook_dir }}/../templates/infisical-agent.yaml.j2"
     dest: /etc/infisical/agent.yaml
     owner: root
-    group: "{{ caddy_deploy_user }}"
+    group: "{{ caddy_config_user }}"
     mode: "0640"
   notify: Restart Infisical agent
   tags: [infisical-agent, config]
@@ -88,7 +88,7 @@
       Wants=network-online.target
 
       [Service]
-      User={{ caddy_deploy_user }}
+      User={{ caddy_config_user }}
       ExecStart=/usr/bin/infisical agent --config /etc/infisical/agent.yaml
       Restart=always
       RestartSec=10

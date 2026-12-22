@@ -23,7 +23,9 @@ playbooks/
 shared-tasks/
   apt-install-basic-tools.yml  # Reusable task file
   caddy-install.yml            # Caddy repository and package (both edge playbooks)
-  caddy-deploy-setup.yml       # Deploy user and seeded Caddy files (both edge playbooks)
+  caddy-config-setup.yml       # Config account, Caddyfile pull sync, seeded files (both edge playbooks)
+  caddy-legacy-cleanup.yml     # Removes the old SSH deploy account (both edge playbooks)
+  infisical-agent.yml          # Infisical agent that renders caddy.env (both edge playbooks)
   caddy-handlers.yml           # Restart Caddy handler (both edge playbooks)
   ssh-generate-key.yml         # Reusable task file
   ssh-ignore-host-check.yml    # Reusable task file
@@ -53,8 +55,8 @@ cp hosts.ini.example hosts.ini
 chmod 600 .env
 ```
 
-Edit `.env` to set `caddy_deploy_public_key` (used by both edge playbooks; Caddy
-runtime values come from Infisical via the [`edge`](../edge) pipeline). `.env` is
+Edit `.env` (see `.env.example`; Caddy runtime values come from Infisical via each host's
+Infisical agent, and the Caddyfile is pulled from the [`edge`](../edge) repo). `.env` is
 YAML despite its name and is ignored by Git. Use an encrypted Ansible Vault
 file instead of plaintext `.env` when collaborating or automating applies.
 
@@ -114,10 +116,12 @@ ansible-playbook playbooks/node-exporter.yml --limit internal_edge
 The external edge playbook (`playbooks/external-edge.yml`) bootstraps the
 `external-edge` LXC (`[caddy_reverse_proxies]` in `hosts.ini`). It installs Caddy
 from its official repository, seeds a placeholder `/etc/caddy/caddy.env`,
-and creates a restricted `edge-deploy` user (it may only replace the Caddyfile and
-`caddy.env`, and reload/restart Caddy) used by GitHub Actions. **The Caddyfile and
-`caddy.env` are owned by the [`edge`](../edge) repo pipeline**: it writes `caddy.env`
-from Infisical (`/edge/external`) at deploy time, and this playbook only seeds
+and creates a `caddy-config` account (no login, no SSH key; it may only own Caddy's two config
+files and reload/restart Caddy). **No push access is needed:** a systemd timer
+(`caddyfile-sync`, every 2 minutes) downloads `external/Caddyfile` from the public
+[`edge`](../edge) repo, runs `caddy validate` against the host's own `caddy.env`, and reloads Caddy
+only if the file changed and is valid (a bad file never replaces the running one). `caddy.env` is
+rendered from Infisical (`/edge/external`) by the Infisical agent (below); this playbook only seeds
 placeholders and never overwrites them.
 
 Focus a phase with `--tags install`, `deploy`, `config` or `service`.
@@ -128,11 +132,11 @@ merge to `main` (see its README); no playbook run is needed. Ports `80` and
 
 The internal edge playbook (`playbooks/internal-edge.yml`) builds Caddy with the
 Cloudflare DNS module on the `internal-edge` LXC (`[internal_edge]` in
-`hosts.ini`) and, like the external edge, only bootstraps it: the `edge-deploy`
-user, a placeholder `caddy.env` and an empty Caddyfile. The Caddyfile is
-`internal/Caddyfile` in the `edge` repo and `caddy.env` (`CLOUDFLARE_API_TOKEN`,
-`CADDY_ACME_EMAIL`, `INTERNAL_HOSTS`, `CLUSTER_UPSTREAM`) comes from Infisical
-`/edge/internal`; the same pipeline deploys both. Point LAN DNS (for example UniFi local DNS) for
+`hosts.ini`) and, like the external edge, only bootstraps it: the `caddy-config` account, the
+`caddyfile-sync` timer (pulling `internal/Caddyfile`), a placeholder `caddy.env` and an empty
+Caddyfile. `caddy.env` (`CLOUDFLARE_API_TOKEN`, `CADDY_ACME_EMAIL`, `LAN_DOMAIN`, `INFISICAL_UPSTREAM`,
+`REGISTRY_UPSTREAM`, `INTERNAL_HOSTS`, `CLUSTER_UPSTREAM`) comes from Infisical `/edge/internal`.
+Point LAN DNS (for example UniFi local DNS) for
 the internal hostnames at the `internal-edge` host.
 
 ## Infisical and registry LXCs
@@ -170,12 +174,13 @@ The migration from the in-cluster instances is in
 ### Infisical agent on the edge hosts
 
 Both edge playbooks also install the Infisical CLI and run `infisical agent` as a service (user
-`edge-deploy`). The agent logs in with a Universal Auth machine identity (client ID and secret in
+`caddy-config`). The agent logs in with a Universal Auth machine identity (client ID and secret in
 `.env`, one identity per edge with read access to `/edge/internal` or `/edge/external`), renders
 `/etc/caddy/caddy.env` from that folder every minute and restarts Caddy when it changes. It connects
 straight to the Infisical LXC, never through the edge Caddy, so Caddy and Infisical do not depend on
-each other. If Infisical is down the last rendered file stays and Caddy keeps running. The
-[`edge`](../edge) pipeline therefore only uploads the Caddyfile.
+each other. If Infisical is down the last rendered file stays and Caddy keeps running. The Caddyfile
+itself is pulled from the public `edge` repo (`caddyfile-sync`), so the hosts need no deploy key and
+the repo's workflow only validates pull requests.
 
 Prometheus and Grafana run in the Kubernetes cluster (see the
 [`platform`](https://github.com/hummingbird-labs-dev/platform) repo). The
