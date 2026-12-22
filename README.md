@@ -131,7 +131,7 @@ Cloudflare DNS module on the `internal-edge` LXC (`[internal_edge]` in
 `hosts.ini`) and, like the external edge, only bootstraps it: the `edge-deploy`
 user, a placeholder `caddy.env` and an empty Caddyfile. The Caddyfile is
 `internal/Caddyfile` in the `edge` repo and `caddy.env` (`CLOUDFLARE_API_TOKEN`,
-`CADDY_ACME_EMAIL`, `INTERNAL_HOSTS`, `INTERNAL_UPSTREAM`) comes from Infisical
+`CADDY_ACME_EMAIL`, `INTERNAL_HOSTS`, `CLUSTER_UPSTREAM`) comes from Infisical
 `/edge/internal`; the same pipeline deploys both. Point LAN DNS (for example UniFi local DNS) for
 the internal hostnames at the `internal-edge` host.
 
