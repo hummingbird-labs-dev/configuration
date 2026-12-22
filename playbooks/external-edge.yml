@@ -6,6 +6,11 @@
   vars_files:
     - ../.env
     - ../vars/caddy.yml
+    - ../vars/services.yml
+  vars:
+    infisical_agent_secret_path: /edge/external
+    infisical_agent_client_id: "{{ external_edge_agent_client_id }}"
+    infisical_agent_client_secret: "{{ external_edge_agent_client_secret }}"
 
   tasks:
     - name: Common - Install basic tools
@@ -26,5 +31,9 @@
     - name: Caddy - Set up the deploy user and seed config files
       ansible.builtin.import_tasks: ../shared-tasks/caddy-deploy-setup.yml
 
+    - name: Infisical agent - render the Caddy environment from Infisical
+      ansible.builtin.import_tasks: ../shared-tasks/infisical-agent.yml
+
   handlers:
     - ansible.builtin.import_tasks: ../shared-tasks/caddy-handlers.yml
+    - ansible.builtin.import_tasks: ../shared-tasks/infisical-agent-handlers.yml

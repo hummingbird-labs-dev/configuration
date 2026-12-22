@@ -1,0 +1,111 @@
+---
+# Infisical Agent on an edge host: it logs in with a Universal Auth machine identity, renders the
+# host's Caddy environment (/etc/caddy/caddy.env) from an Infisical folder and restarts Caddy when it
+# changes. The edge deploy pipeline then only ships the Caddyfile. Expects these variables:
+#   infisical_agent_secret_path      Infisical folder to render, e.g. /edge/internal
+#   infisical_agent_client_id        Universal Auth client ID of the host's machine identity
+#   infisical_agent_client_secret    Universal Auth client secret
+# The agent talks straight to the Infisical LXC (not through Caddy), so there is no loop.
+- name: Validate the Infisical agent variables are set in .env
+  ansible.builtin.assert:
+    that:
+      - infisical_project_id | default('') | length > 0
+      - infisical_agent_client_id | default('') | length > 0
+      - infisical_agent_client_secret | default('') | length > 0
+    fail_msg: >-
+      Set infisical_project_id and this host's Universal Auth client ID and secret in .env
+      (see .env.example).
+  tags: [always, infisical-agent]
+
+- name: Download the Infisical CLI repository signing key
+  ansible.builtin.get_url:
+    url: "{{ infisical_cli_apt_key_url }}"
+    dest: "{{ infisical_cli_apt_keyring }}"
+    mode: "0644"
+  tags: [infisical-agent, install]
+
+- name: Configure the Infisical CLI package repository
+  ansible.builtin.deb822_repository:
+    name: infisical-cli
+    types: deb
+    uris: "{{ infisical_cli_apt_repository_url }}"
+    suites: stable
+    components: main
+    signed_by: "{{ infisical_cli_apt_keyring }}"
+    state: present
+  register: infisical_cli_repository
+  tags: [infisical-agent, install]
+
+- name: Install the Infisical CLI
+  ansible.builtin.apt:
+    name: infisical
+    state: present
+    update_cache: "{{ infisical_cli_repository.changed }}"
+  tags: [infisical-agent, install]
+
+- name: Create the agent configuration directory
+  ansible.builtin.file:
+    path: /etc/infisical
+    state: directory
+    owner: root
+    group: "{{ caddy_deploy_user }}"
+    mode: "0750"
+  tags: [infisical-agent, config]
+
+- name: Write the machine identity credentials (root and the deploy user only)
+  ansible.builtin.copy:
+    dest: "/etc/infisical/{{ item.name }}"
+    content: "{{ item.value }}"
+    owner: "{{ caddy_deploy_user }}"
+    group: "{{ caddy_deploy_user }}"
+    mode: "0600"
+  loop:
+    - { name: client-id, value: "{{ infisical_agent_client_id }}" }
+    - { name: client-secret, value: "{{ infisical_agent_client_secret }}" }
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+  notify: Restart Infisical agent
+  tags: [infisical-agent, config]
+
+- name: Write the agent configuration
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../templates/infisical-agent.yaml.j2"
+    dest: /etc/infisical/agent.yaml
+    owner: root
+    group: "{{ caddy_deploy_user }}"
+    mode: "0640"
+  notify: Restart Infisical agent
+  tags: [infisical-agent, config]
+
+- name: Install the agent service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/infisical-agent.service
+    content: |
+      [Unit]
+      Description=Infisical agent (renders {{ caddy_environment_path }})
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      User={{ caddy_deploy_user }}
+      ExecStart=/usr/bin/infisical agent --config /etc/infisical/agent.yaml
+      Restart=always
+      RestartSec=10
+      NoNewPrivileges=false
+
+      [Install]
+      WantedBy=multi-user.target
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Infisical agent
+  tags: [infisical-agent, service]
+
+- name: Enable and start the agent
+  ansible.builtin.systemd:
+    name: infisical-agent
+    enabled: true
+    state: started
+    daemon_reload: true
+  tags: [infisical-agent, service]

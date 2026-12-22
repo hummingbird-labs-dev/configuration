@@ -1,0 +1,25 @@
+# Managed by Ansible (shared-tasks/infisical-agent.yml).
+infisical:
+  # Straight to the Infisical LXC, not through the edge Caddy that this host runs.
+  address: "http://{{ hostvars[groups['infisical'][0]].ansible_host | default(groups['infisical'][0]) }}:{{ infisical_port }}"
+  exit-after-auth: false
+auth:
+  type: universal-auth
+  config:
+    client-id: /etc/infisical/client-id
+    client-secret: /etc/infisical/client-secret
+    remove_client_secret_on_read: false
+templates:
+  - destination-path: {{ caddy_environment_path }}
+    config:
+      polling-interval: 60s
+      execute:
+        # Reload does not re-read EnvironmentFile; restart does. The deploy user may do this (sudoers).
+        command: sudo -n /usr/bin/systemctl restart {{ caddy_service_name }}
+        timeout: 30
+    template-content: |
+      {% raw %}{{- with secret "{% endraw %}{{ infisical_project_id }}{% raw %}" "prod" "{% endraw %}{{ infisical_agent_secret_path }}{% raw %}" }}
+      {{- range . }}
+      {{ .Key }}={{ .Value }}
+      {{- end }}
+      {{- end }}{% endraw %}

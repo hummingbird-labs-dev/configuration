@@ -167,6 +167,16 @@ plaintext `.env` for anything beyond a single operator. **Keep an offline copy o
 The migration from the in-cluster instances is in
 [`infrastructure/docs/lxc-services.md`](../infrastructure/docs/lxc-services.md).
 
+### Infisical agent on the edge hosts
+
+Both edge playbooks also install the Infisical CLI and run `infisical agent` as a service (user
+`edge-deploy`). The agent logs in with a Universal Auth machine identity (client ID and secret in
+`.env`, one identity per edge with read access to `/edge/internal` or `/edge/external`), renders
+`/etc/caddy/caddy.env` from that folder every minute and restarts Caddy when it changes. It connects
+straight to the Infisical LXC, never through the edge Caddy, so Caddy and Infisical do not depend on
+each other. If Infisical is down the last rendered file stays and Caddy keeps running. The
+[`edge`](../edge) pipeline therefore only uploads the Caddyfile.
+
 Prometheus and Grafana run in the Kubernetes cluster (see the
 [`platform`](https://github.com/hummingbird-labs-dev/platform) repo). The
 node-exporter playbook (`playbooks/node-exporter.yml`) installs the

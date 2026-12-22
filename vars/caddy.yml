@@ -7,3 +7,8 @@ caddy_environment_path: /etc/caddy/caddy.env
 caddy_systemd_override_path: /etc/systemd/system/caddy.service.d/override.conf
 caddy_service_name: caddy
 caddy_deploy_user: edge-deploy
+
+# Infisical CLI (for the agent on the edge hosts)
+infisical_cli_apt_key_url: https://artifacts-cli.infisical.com/infisical.gpg
+infisical_cli_apt_keyring: /usr/share/keyrings/infisical-archive-keyring.asc
+infisical_cli_apt_repository_url: https://artifacts-cli.infisical.com/deb

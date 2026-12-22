@@ -6,7 +6,11 @@
   vars_files:
     - ../.env
     - ../vars/caddy.yml
+    - ../vars/services.yml
   vars:
+    infisical_agent_secret_path: /edge/internal
+    infisical_agent_client_id: "{{ internal_edge_agent_client_id }}"
+    infisical_agent_client_secret: "{{ internal_edge_agent_client_secret }}"
     caddy_cloudflare_module: github.com/caddy-dns/cloudflare
     caddy_deploy_key_exclusive: true
 
@@ -35,5 +39,9 @@
     - name: Caddy - Set up the deploy user and seed config files
       ansible.builtin.import_tasks: ../shared-tasks/caddy-deploy-setup.yml
 
+    - name: Infisical agent - render the Caddy environment from Infisical
+      ansible.builtin.import_tasks: ../shared-tasks/infisical-agent.yml
+
   handlers:
     - ansible.builtin.import_tasks: ../shared-tasks/caddy-handlers.yml
+    - ansible.builtin.import_tasks: ../shared-tasks/infisical-agent-handlers.yml

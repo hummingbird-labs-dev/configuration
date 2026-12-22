@@ -1,0 +1,6 @@
+---
+- name: Restart Infisical agent
+  ansible.builtin.systemd:
+    name: infisical-agent
+    daemon_reload: true
+    state: restarted
