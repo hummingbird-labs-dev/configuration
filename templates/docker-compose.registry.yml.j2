@@ -12,9 +12,11 @@ services:
       # TLS ends at the edge; without this the registry emits http:// upload Locations
       # that break image and chart pushes.
       REGISTRY_HTTP_HOST: "https://{{ registry_host }}"
+{% if registry_auth_enabled %}
       REGISTRY_AUTH: htpasswd
       REGISTRY_AUTH_HTPASSWD_REALM: Hummingbird Labs registry
       REGISTRY_AUTH_HTPASSWD_PATH: /auth/htpasswd
+{% endif %}
     volumes:
       - {{ registry_project_path }}/data:/var/lib/registry
       - {{ registry_project_path }}/auth:/auth:ro

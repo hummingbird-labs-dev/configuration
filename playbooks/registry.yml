@@ -83,14 +83,14 @@
         state: present
       tags: [deploy, registry]
 
-    - name: Verify the registry API answers and demands credentials
+    - name: Verify the registry API answers (and demands credentials when auth is on)
       ansible.builtin.uri:
         url: "http://{{ ansible_default_ipv4.address }}:{{ registry_port }}/v2/"
-        status_code: 401
+        status_code: "{{ 401 if registry_auth_enabled else 200 }}"
       register: registry_health
       retries: 10
       delay: 3
-      until: registry_health.status == 401
+      until: registry_health.status == (401 if registry_auth_enabled else 200)
       changed_when: false
       tags: [deploy, registry]
 
@@ -103,6 +103,7 @@
         status_code: 200
       changed_when: false
       no_log: true
+      when: registry_auth_enabled
       tags: [deploy, registry]
 
   handlers:
