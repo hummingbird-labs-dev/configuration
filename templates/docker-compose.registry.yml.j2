@@ -1,0 +1,20 @@
+# Managed by Ansible (playbooks/registry.yml). Do not edit on the host.
+name: registry
+services:
+  registry:
+    image: {{ registry_image }}
+    restart: unless-stopped
+    # Reachable on the LAN address only; TLS is terminated by the internal edge Caddy.
+    ports:
+      - "{{ ansible_default_ipv4.address }}:{{ registry_port }}:5000"
+    environment:
+      REGISTRY_STORAGE_DELETE_ENABLED: "true"
+      # TLS ends at the edge; without this the registry emits http:// upload Locations
+      # that break image and chart pushes.
+      REGISTRY_HTTP_HOST: "https://{{ registry_host }}"
+      REGISTRY_AUTH: htpasswd
+      REGISTRY_AUTH_HTPASSWD_REALM: Hummingbird Labs registry
+      REGISTRY_AUTH_HTPASSWD_PATH: /auth/htpasswd
+    volumes:
+      - {{ registry_project_path }}/data:/var/lib/registry
+      - {{ registry_project_path }}/auth:/auth:ro

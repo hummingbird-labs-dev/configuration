@@ -1,6 +1,6 @@
 ---
 - name: Install node_exporter on hosts scraped by the in-cluster Prometheus
-  hosts: caddy_reverse_proxies:internal_edge
+  hosts: caddy_reverse_proxies:internal_edge:infisical:registry
   become: true
   gather_facts: true
   vars:

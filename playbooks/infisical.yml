@@ -1,0 +1,138 @@
+---
+- name: Configure the Infisical LXC (Docker Compose with Infisical, Postgres and Redis)
+  hosts: infisical
+  become: true
+  gather_facts: true
+  vars_files:
+    - ../.env
+    - ../vars/docker.yml
+    - ../vars/services.yml
+
+  pre_tasks:
+    - name: Validate required variables are set in .env
+      ansible.builtin.assert:
+        that:
+          - lan_domain is defined
+          - infisical_encryption_key is match("^[0-9a-f]{32}$")
+          - infisical_auth_secret | length >= 32
+          - infisical_postgres_password | length >= 16
+          - infisical_redis_password | length >= 16
+        fail_msg: >-
+          Set lan_domain, infisical_encryption_key (32 hex chars; the SAME value as the
+          running instance when migrating), infisical_auth_secret (base64, same rule),
+          infisical_postgres_password and infisical_redis_password in .env.
+      tags: [always, infisical]
+
+  tasks:
+    - name: Common - Install basic tools
+      ansible.builtin.import_tasks: ../shared-tasks/apt-install-basic-tools.yml
+      tags: [common, infisical]
+
+    - name: Docker - Install Engine and Compose
+      ansible.builtin.import_tasks: ../shared-tasks/docker-install.yml
+
+    - name: Apply Docker configuration before any container starts
+      ansible.builtin.meta: flush_handlers
+
+    - name: Create Infisical directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ infisical_project_path }}", mode: "0755" }
+        - { path: "{{ infisical_project_path }}/postgres", mode: "0755" }
+        - { path: "{{ infisical_project_path }}/redis", mode: "0755" }
+        - { path: "{{ infisical_backup_path }}", mode: "0700" }
+      tags: [config, infisical]
+
+    - name: Deploy Infisical environment file (secrets)
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/infisical.env.j2"
+        dest: "{{ infisical_project_path }}/.env"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      tags: [config, infisical]
+
+    - name: Deploy Infisical Compose file
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/docker-compose.infisical.yml.j2"
+        dest: "{{ infisical_project_path }}/docker-compose.yml"
+        owner: root
+        group: root
+        mode: "0644"
+      tags: [config, infisical]
+
+    - name: Deploy nightly database dump script
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/infisical-backup.sh.j2"
+        dest: /usr/local/sbin/infisical-backup
+        owner: root
+        group: root
+        mode: "0750"
+      tags: [config, backup, infisical]
+
+    - name: Install nightly database dump service and timer
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        content: "{{ item.content }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - name: infisical-backup.service
+          content: |
+            [Unit]
+            Description=Dump the Infisical database
+            Requires=docker.service
+            After=docker.service
+
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/local/sbin/infisical-backup
+        - name: infisical-backup.timer
+          content: |
+            [Unit]
+            Description=Nightly Infisical database dump (before the Proxmox vzdump job)
+
+            [Timer]
+            OnCalendar=*-*-* 01:30:00
+            Persistent=true
+
+            [Install]
+            WantedBy=timers.target
+      register: infisical_backup_units
+      tags: [config, backup, infisical]
+
+    - name: Enable the nightly dump timer
+      ansible.builtin.systemd:
+        name: infisical-backup.timer
+        enabled: true
+        state: started
+        daemon_reload: "{{ infisical_backup_units.changed }}"
+      tags: [config, backup, infisical]
+
+    - name: Deploy Infisical
+      community.docker.docker_compose_v2:
+        project_src: "{{ infisical_project_path }}"
+        pull: missing
+        state: present
+      tags: [deploy, infisical]
+
+    - name: Verify the Infisical API is available
+      ansible.builtin.uri:
+        url: "http://{{ ansible_default_ipv4.address }}:{{ infisical_port }}/api/status"
+        status_code: 200
+      register: infisical_health
+      retries: 30
+      delay: 10
+      until: infisical_health.status == 200
+      changed_when: false
+      tags: [deploy, infisical]
+
+  handlers:
+    - ansible.builtin.import_tasks: ../shared-tasks/docker-handlers.yml

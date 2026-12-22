@@ -1,0 +1,12 @@
+#!/bin/bash
+# Managed by Ansible. Nightly logical dump of the Infisical database. It lands inside the
+# container's root filesystem, so the Proxmox vzdump job picks it up as well.
+set -euo pipefail
+umask 077
+dir={{ infisical_backup_path }}
+out="$dir/infisical-$(date +%F-%H%M).dump"
+cd {{ infisical_project_path }}
+docker compose exec -T db pg_dump -U infisical -d infisical --format=custom > "$out.partial"
+mv "$out.partial" "$out"
+find "$dir" -name 'infisical-*.dump' -mtime +{{ infisical_backup_keep_days }} -delete
+echo "wrote $out"

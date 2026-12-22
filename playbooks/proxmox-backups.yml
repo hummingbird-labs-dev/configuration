@@ -1,0 +1,60 @@
+---
+# Scheduled Proxmox vzdump job for the Infisical and registry LXCs. Backup jobs are
+# cluster-wide Proxmox configuration (not covered by the Terraform provider), so they are
+# managed here with pvesh on one cluster node.
+- name: Schedule Proxmox backups for the platform LXC services
+  hosts: proxmox
+  become: true
+  gather_facts: false
+  vars_files:
+    - ../.env
+  vars:
+    backup_job_id: lxc-platform-services
+    backup_vmids: "105,106"
+    backup_schedule: "02:30"
+    backup_retention: keep-daily=7,keep-weekly=4,keep-monthly=3
+
+  pre_tasks:
+    - name: Validate the backup storage is set in .env
+      ansible.builtin.assert:
+        that: proxmox_backup_storage is defined
+        fail_msg: Set proxmox_backup_storage (a Proxmox storage that allows backups) in .env.
+      tags: [always, backup]
+
+  tasks:
+    - name: Look for the existing backup job
+      ansible.builtin.command: pvesh get /cluster/backup/{{ backup_job_id }} --output-format json
+      register: backup_job
+      failed_when: false
+      changed_when: false
+      check_mode: false
+      tags: [backup]
+
+    - name: Create or update the backup job
+      ansible.builtin.command:
+        argv:
+          - pvesh
+          - "{{ 'set' if backup_job.rc == 0 else 'create' }}"
+          - "/cluster/backup{{ '/' ~ backup_job_id if backup_job.rc == 0 else '' }}"
+          - "{{ '--id' if backup_job.rc != 0 else '--enabled' }}"
+          - "{{ backup_job_id if backup_job.rc != 0 else '1' }}"
+          - --vmid
+          - "{{ backup_vmids }}"
+          - --storage
+          - "{{ proxmox_backup_storage }}"
+          - --schedule
+          - "{{ backup_schedule }}"
+          - --mode
+          - snapshot
+          - --compress
+          - zstd
+          - --prune-backups
+          - "{{ backup_retention }}"
+      when: >-
+        backup_job.rc != 0 or
+        (backup_job.stdout | from_json).vmid | default('') != backup_vmids or
+        (backup_job.stdout | from_json).storage | default('') != proxmox_backup_storage or
+        (backup_job.stdout | from_json).schedule | default('') != backup_schedule or
+        (backup_job.stdout | from_json).get('prune-backups', '') != backup_retention
+      changed_when: true
+      tags: [backup]

@@ -1,0 +1,20 @@
+---
+# Versions and paths for the Docker Compose services that run in their own LXC containers
+# (infisical, registry). The LAN domain is NOT defined here: `lan_domain` lives once in
+# .env, and every hostname below is derived from it.
+infisical_host: "infisical.{{ lan_domain }}"
+registry_host: "registry.{{ lan_domain }}"
+
+infisical_project_path: /opt/infisical
+infisical_backup_path: /var/backups/infisical
+infisical_backup_keep_days: 7
+infisical_image: infisical/infisical:v0.161.11
+# Must be the same major version as the in-cluster Postgres (or newer): the data is migrated
+# with pg_dump/pg_restore. Check with `SHOW server_version;` before the cutover.
+infisical_postgres_image: postgres:16-alpine
+infisical_redis_image: redis:7-alpine
+infisical_port: 8080
+
+registry_project_path: /opt/registry
+registry_image: registry:2.8.3
+registry_port: 5000

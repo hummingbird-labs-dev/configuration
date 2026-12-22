@@ -1,0 +1,109 @@
+---
+- name: Configure the registry LXC (Docker Compose with registry and htpasswd auth)
+  hosts: registry
+  become: true
+  gather_facts: true
+  vars_files:
+    - ../.env
+    - ../vars/docker.yml
+    - ../vars/services.yml
+
+  pre_tasks:
+    - name: Validate required variables are set in .env
+      ansible.builtin.assert:
+        that:
+          - lan_domain is defined
+          - registry_users is defined
+          - registry_users | length > 0
+          - registry_users | selectattr('password', 'defined') | list | length == registry_users | length
+        fail_msg: >-
+          Set lan_domain and registry_users (a list of {name, password}) in .env.
+      tags: [always, registry]
+
+  tasks:
+    - name: Common - Install basic tools
+      ansible.builtin.import_tasks: ../shared-tasks/apt-install-basic-tools.yml
+      tags: [common, registry]
+
+    - name: Docker - Install Engine and Compose
+      ansible.builtin.import_tasks: ../shared-tasks/docker-install.yml
+
+    - name: Apply Docker configuration before any container starts
+      ansible.builtin.meta: flush_handlers
+
+    - name: Install htpasswd support
+      ansible.builtin.apt:
+        name:
+          - python3-passlib
+          - python3-bcrypt
+        state: present
+      tags: [install, registry]
+
+    - name: Create registry directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - "{{ registry_project_path }}"
+        - "{{ registry_project_path }}/data"
+        - "{{ registry_project_path }}/auth"
+      tags: [config, registry]
+
+    - name: Write registry credentials (bcrypt htpasswd)
+      community.general.htpasswd:
+        path: "{{ registry_project_path }}/auth/htpasswd"
+        name: "{{ item.name }}"
+        password: "{{ item.password }}"
+        crypt_scheme: bcrypt
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ registry_users }}"
+      loop_control:
+        label: "{{ item.name }}"
+      no_log: true
+      tags: [config, registry]
+
+    - name: Deploy registry Compose file
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/docker-compose.registry.yml.j2"
+        dest: "{{ registry_project_path }}/docker-compose.yml"
+        owner: root
+        group: root
+        mode: "0644"
+      tags: [config, registry]
+
+    - name: Deploy registry
+      community.docker.docker_compose_v2:
+        project_src: "{{ registry_project_path }}"
+        pull: missing
+        state: present
+      tags: [deploy, registry]
+
+    - name: Verify the registry API answers and demands credentials
+      ansible.builtin.uri:
+        url: "http://{{ ansible_default_ipv4.address }}:{{ registry_port }}/v2/"
+        status_code: 401
+      register: registry_health
+      retries: 10
+      delay: 3
+      until: registry_health.status == 401
+      changed_when: false
+      tags: [deploy, registry]
+
+    - name: Verify a configured user can authenticate
+      ansible.builtin.uri:
+        url: "http://{{ ansible_default_ipv4.address }}:{{ registry_port }}/v2/"
+        url_username: "{{ registry_users[0].name }}"
+        url_password: "{{ registry_users[0].password }}"
+        force_basic_auth: true
+        status_code: 200
+      changed_when: false
+      no_log: true
+      tags: [deploy, registry]
+
+  handlers:
+    - ansible.builtin.import_tasks: ../shared-tasks/docker-handlers.yml

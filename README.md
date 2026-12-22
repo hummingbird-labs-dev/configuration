@@ -14,6 +14,9 @@ requirements.yml               # Required Ansible collections
 playbooks/
   external-edge.yml                 # External edge Caddy playbook (automatic HTTPS)
   internal-edge.yml            # Internal edge Caddy bootstrap (LAN wildcard TLS)
+  infisical.yml                # Infisical LXC (Docker Compose: Infisical, Postgres, Redis)
+  registry.yml                 # Registry LXC (Docker Compose: registry:2, htpasswd auth)
+  proxmox-backups.yml          # Scheduled Proxmox vzdump job for the infisical and registry LXCs
   k8s.yml                      # Kubernetes control-plane and worker setup
   node-exporter.yml            # node_exporter on edge LXCs (scraped by in-cluster Prometheus)
   sync-keys.yml                # Distribute managed-host SSH public keys
@@ -24,8 +27,13 @@ shared-tasks/
   caddy-handlers.yml           # Restart Caddy handler (both edge playbooks)
   ssh-generate-key.yml         # Reusable task file
   ssh-ignore-host-check.yml    # Reusable task file
+  docker-install.yml           # Docker Engine and Compose (infisical and registry playbooks)
+  docker-handlers.yml          # Restart Docker handler
 vars/
   caddy.yml                    # Variables shared by both edge playbooks
+  docker.yml                   # Docker apt repository settings
+  services.yml                 # Image versions and paths; hostnames derive from lan_domain
+templates/                     # Compose files, Infisical env file and dump script
 ```
 
 The files in `playbooks/` are runnable entry points. The task files in
@@ -91,6 +99,9 @@ change.
 | External edge (Caddy)  | `ansible-playbook playbooks/external-edge.yml --check --diff`           | `ansible-playbook playbooks/external-edge.yml`           |
 | Node exporter (edge)   | `ansible-playbook playbooks/node-exporter.yml --check --diff`      | `ansible-playbook playbooks/node-exporter.yml`      |
 | Internal edge (Caddy)  | `ansible-playbook playbooks/internal-edge.yml --check --diff`      | `ansible-playbook playbooks/internal-edge.yml`      |
+| Infisical (LXC)        | `ansible-playbook playbooks/infisical.yml --check --diff`          | `ansible-playbook playbooks/infisical.yml`          |
+| Registry (LXC)         | `ansible-playbook playbooks/registry.yml --check --diff`           | `ansible-playbook playbooks/registry.yml`           |
+| Proxmox backups        | `ansible-playbook playbooks/proxmox-backups.yml --check --diff`    | `ansible-playbook playbooks/proxmox-backups.yml`    |
 | Kubernetes cluster     | Review the playbook and inventory                                  | `ansible-playbook playbooks/k8s.yml`                |
 
 Target a single host or inventory group during incremental rollout:
@@ -124,11 +135,43 @@ user, a placeholder `caddy.env` and an empty Caddyfile. The Caddyfile is
 `/edge/internal`; the same pipeline deploys both. Point LAN DNS (for example UniFi local DNS) for
 the internal hostnames at the `internal-edge` host.
 
+## Infisical and registry LXCs
+
+Infisical and the container registry run outside the cluster, each in its own LXC
+(`infisical` and `registry`, defined in `infrastructure/environments/homelab/locals.tf`),
+so neither depends on Kubernetes being healthy to start, and Proxmox backs both up. They
+run under Docker Compose; the services are reached only through the internal edge Caddy at
+`infisical.<lan_domain>` and `registry.<lan_domain>` (TLS ends there; the LXCs listen on
+plain HTTP on their LAN address, ports `8080` and `5000`).
+
+Their secrets cannot live in Infisical (Infisical must start first), so they come from the
+local `.env`: `lan_domain` (the one place the LAN domain is defined for these hosts),
+`infisical_encryption_key`, `infisical_auth_secret`, `infisical_postgres_password`,
+`infisical_redis_password` and `registry_users`. Use an Ansible Vault file instead of
+plaintext `.env` for anything beyond a single operator. **Keep an offline copy of
+`infisical_encryption_key`:** without it a database backup cannot be decrypted.
+
+- **Registry auth:** `registry_users` are written as bcrypt htpasswd entries; every push
+  and pull needs credentials. Give each consumer (CI, cluster, humans) its own user.
+- **Backups:** `playbooks/proxmox-backups.yml` schedules a nightly snapshot vzdump of both
+  LXCs (02:30, zstd, keep 7 daily / 4 weekly / 3 monthly) to `proxmox_backup_storage`. The
+  Infisical LXC also writes a logical `pg_dump` at 01:30 (`/var/backups/infisical`, kept 7
+  days) so a restore does not depend on a crash-consistent Postgres snapshot. Backups on
+  the same Proxmox storage as the guests do not survive losing the host: point
+  `proxmox_backup_storage` at separate storage and copy it off-site.
+- **Registry garbage collection** is manual (deletes are enabled). From `/opt/registry` on
+  the registry LXC: `docker compose stop registry`, then
+  `docker compose run --rm --no-deps registry garbage-collect /etc/docker/registry/config.yml`,
+  then `docker compose start registry`.
+
+The migration from the in-cluster instances is in
+[`infrastructure/docs/lxc-services.md`](../infrastructure/docs/lxc-services.md).
+
 Prometheus and Grafana run in the Kubernetes cluster (see the
 [`platform`](https://github.com/hummingbird-labs-dev/platform) repo). The
 node-exporter playbook (`playbooks/node-exporter.yml`) installs the
 distribution `prometheus-node-exporter` package on the edge LXCs
-(`[caddy_reverse_proxies]` and `[internal_edge]`) and enables it on port `9100`.
+(`[caddy_reverse_proxies]`, `[internal_edge]`, `[infisical]` and `[registry]`) and enables it on port `9100`.
 The in-cluster Prometheus scrapes those hosts; the target list
 (`NODE_EXPORTER_TARGETS`, comma-separated `host:9100`) lives in Infisical
 `/platform-services/monitoring`, not in git. Cluster nodes are covered by the chart's

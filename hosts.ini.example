@@ -5,6 +5,15 @@
 [internal_edge]
 <internal-edge-host>
 
+[infisical]
+<infisical-host>
+
+[registry]
+<registry-host>
+
+[proxmox]
+<proxmox-cluster-node-host>
+
 [k8s_control_plane_nodes]
 <k8s-control-plane-host>
 
