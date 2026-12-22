@@ -18,6 +18,7 @@ infisical_port: 8080
 registry_project_path: /opt/registry
 registry_image: registry:2.8.3
 registry_port: 5000
+# Currently OFF for the cutover (decision: enable once consumers have credentials).
 # Require credentials for every push and pull. Turn off only during the migration, until all
 # consumers (CI, cluster nodes, Airflow job pods) have credentials; see the migration guide.
-registry_auth_enabled: true
+registry_auth_enabled: false
