@@ -1,0 +1,25 @@
+---
+devbox_user: dev
+# Public keys allowed to log in as devbox_user. Set in .env (or inventory); required.
+devbox_ssh_pubkeys: []
+devbox_k8s_minor: v1.33
+devbox_node_major: 22
+devbox_packages:
+  - git
+  - curl
+  - wget
+  - ca-certificates
+  - gnupg
+  - jq
+  - ripgrep
+  - fd-find
+  - tmux
+  - vim
+  - less
+  - unzip
+  - build-essential
+  - python3
+  - python3-pip
+  - python3-venv
+  - openssh-server
+  - bash-completion

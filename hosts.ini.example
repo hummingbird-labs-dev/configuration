@@ -11,6 +11,9 @@
 [registry]
 <registry-host>
 
+[devbox]
+<devbox-host>
+
 [proxmox]
 <proxmox-cluster-node-host>
 

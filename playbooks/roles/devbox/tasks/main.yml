@@ -1,0 +1,123 @@
+---
+- name: Validate required variables
+  ansible.builtin.assert:
+    that:
+      - devbox_ssh_pubkeys | length > 0
+    fail_msg: Set devbox_ssh_pubkeys (a list of public keys) in .env.
+  tags: [always, devbox]
+
+- name: APT - Install base packages
+  ansible.builtin.apt:
+    name: "{{ devbox_packages }}"
+    state: present
+    update_cache: true
+  tags: [devbox, packages]
+
+- name: APT - Create the keyring directory
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+  tags: [devbox, packages]
+
+# Each third-party repo: download the ASCII key, dearmor it into /etc/apt/keyrings, add the source.
+- name: Repos - Download and dearmor signing keys
+  ansible.builtin.shell:
+    cmd: "curl -fsSL {{ item.url }} | {{ item.dearmor | ternary('gpg --dearmor', 'cat') }} > {{ item.dest }}"
+    creates: "{{ item.dest }}"
+  args:
+    executable: /bin/bash
+  loop:
+    - { url: "https://cli.github.com/packages/githubcli-archive-keyring.gpg", dest: /etc/apt/keyrings/githubcli-archive-keyring.gpg, dearmor: false }
+    - { url: "https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key", dest: /etc/apt/keyrings/nodesource.gpg, dearmor: true }
+    - { url: "https://pkgs.k8s.io/core:/stable:/{{ devbox_k8s_minor }}/deb/Release.key", dest: /etc/apt/keyrings/kubernetes-apt-keyring.gpg, dearmor: true }
+  loop_control:
+    label: "{{ item.dest }}"
+  tags: [devbox, packages]
+
+- name: Repos - Set key file permissions
+  ansible.builtin.file:
+    path: "{{ item }}"
+    mode: "0644"
+  loop:
+    - /etc/apt/keyrings/githubcli-archive-keyring.gpg
+    - /etc/apt/keyrings/nodesource.gpg
+    - /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+  tags: [devbox, packages]
+
+- name: Repos - Add apt sources
+  ansible.builtin.apt_repository:
+    repo: "{{ item.repo }}"
+    filename: "{{ item.name }}"
+    state: present
+    update_cache: false
+  loop:
+    - { name: github-cli, repo: "deb [arch=amd64 signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" }
+    - { name: nodesource, repo: "deb [arch=amd64 signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_{{ devbox_node_major }}.x nodistro main" }
+    - { name: kubernetes, repo: "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/{{ devbox_k8s_minor }}/deb/ /" }
+  loop_control:
+    label: "{{ item.name }}"
+  tags: [devbox, packages]
+
+- name: APT - Install gh, Node.js and kubectl
+  ansible.builtin.apt:
+    name: [gh, nodejs, kubectl]
+    state: present
+    update_cache: true
+  tags: [devbox, packages]
+
+- name: Node.js - Enable corepack
+  ansible.builtin.command: corepack enable
+  changed_when: false
+  tags: [devbox, node]
+
+- name: npm - Install Claude Code globally
+  community.general.npm:
+    name: "@anthropic-ai/claude-code"
+    global: true
+    state: present
+  tags: [devbox, node]
+
+- name: User - Create the devbox user
+  ansible.builtin.user:
+    name: "{{ devbox_user }}"
+    shell: /bin/bash
+    create_home: true
+  tags: [devbox, user]
+
+- name: User - Install authorized keys
+  ansible.posix.authorized_key:
+    user: "{{ devbox_user }}"
+    key: "{{ item }}"
+    state: present
+  loop: "{{ devbox_ssh_pubkeys }}"
+  tags: [devbox, user]
+
+- name: User - kubectl completion and alias
+  ansible.builtin.blockinfile:
+    path: "/home/{{ devbox_user }}/.bashrc"
+    marker: "# {mark} ANSIBLE MANAGED: kubectl"
+    create: true
+    owner: "{{ devbox_user }}"
+    group: "{{ devbox_user }}"
+    mode: "0644"
+    block: |
+      source <(kubectl completion bash)
+      alias k=kubectl
+      complete -o default -F __start_kubectl k
+  tags: [devbox, user]
+
+- name: SSH - Harden sshd for the devbox
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/10-devbox.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      PermitRootLogin no
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      AllowUsers {{ devbox_user }}
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Restart ssh
+  tags: [devbox, ssh]
