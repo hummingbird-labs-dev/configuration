@@ -23,7 +23,7 @@
 # Each third-party repo: download the ASCII key, dearmor it into /etc/apt/keyrings, add the source.
 - name: Repos - Download and dearmor signing keys
   ansible.builtin.shell:
-    cmd: "curl -fsSL {{ item.url }} | {{ item.dearmor | ternary('gpg --dearmor', 'cat') }} > {{ item.dest }}"
+    cmd: "umask 022; curl -fsSL {{ item.url }} | {{ item.dearmor | ternary('gpg --dearmor', 'cat') }} > {{ item.dest }}"
     creates: "{{ item.dest }}"
   args:
     executable: /bin/bash
@@ -33,16 +33,6 @@
     - { url: "https://pkgs.k8s.io/core:/stable:/{{ devbox_k8s_minor }}/deb/Release.key", dest: /etc/apt/keyrings/kubernetes-apt-keyring.gpg, dearmor: true }
   loop_control:
     label: "{{ item.dest }}"
-  tags: [devbox, packages]
-
-- name: Repos - Set key file permissions
-  ansible.builtin.file:
-    path: "{{ item }}"
-    mode: "0644"
-  loop:
-    - /etc/apt/keyrings/githubcli-archive-keyring.gpg
-    - /etc/apt/keyrings/nodesource.gpg
-    - /etc/apt/keyrings/kubernetes-apt-keyring.gpg
   tags: [devbox, packages]
 
 - name: Repos - Add apt sources
