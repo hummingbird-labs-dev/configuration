@@ -16,6 +16,7 @@ playbooks/
   internal-edge.yml            # Internal edge Caddy bootstrap (LAN wildcard TLS)
   infisical.yml                # Infisical LXC (Docker Compose: Infisical, Postgres, Redis)
   registry.yml                 # Registry LXC (Docker Compose: registry:2, htpasswd auth)
+  devbox.yml                   # Devbox LXC (Claude Code, gh, Node.js, kubectl); role in playbooks/roles/devbox
   proxmox-backups.yml          # Scheduled Proxmox vzdump job for the infisical and registry LXCs
   k8s.yml                      # Kubernetes control-plane and worker setup
   node-exporter.yml            # node_exporter on edge LXCs (scraped by in-cluster Prometheus)

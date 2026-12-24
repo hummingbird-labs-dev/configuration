@@ -1,0 +1,9 @@
+---
+- name: Configure the devbox LXC (Claude Code, gh, Node.js 22, kubectl)
+  hosts: devbox
+  become: true
+  gather_facts: true
+  vars_files:
+    - ../.env
+  roles:
+    - devbox
